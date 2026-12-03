@@ -8,7 +8,7 @@ import { supabase } from '../lib/supabase'
 import { logAuditEvent } from '../lib/audit'
 import { errorMessage } from '../lib/errors'
 import { Card, Button, Field, inputClass } from '../components/Card'
-import { StatusChip } from '../components/StatusChip'
+import { CaregiverOrderList } from '../components/CaregiverOrderList'
 import { APP_VERSION, APP_VERSION_TITLE, forceRefreshApp } from '../lib/version'
 import { REMINDER_TYPE_INFO } from '../lib/reminders'
 import type { HouseholdRole, ReminderSetting } from '../lib/types'
@@ -71,7 +71,7 @@ export function More() {
     setActiveHouseholdId,
   } = useHousehold()
   const { theme, setTheme, timeFormat, setTimeFormat } = usePreferences()
-  const { caregivers, refreshCaregivers: refresh } = useSelectedCaregiver()
+  const { refreshCaregivers: refresh } = useSelectedCaregiver()
   const [showVersionDetail, setShowVersionDetail] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [joinCode, setJoinCode] = useState<string | null>(null)
@@ -701,30 +701,7 @@ export function More() {
 
       {isParentOrCoAdmin && (
         <Card title="Caregivers">
-          {caregivers.length === 0 ? (
-            <p className="mb-3 text-sm text-gray-500 dark:text-gray-400">No caregivers yet.</p>
-          ) : (
-            <div className="mb-3 space-y-2">
-              {caregivers.map((c) => (
-                <button
-                  key={c.id}
-                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-gray-100 p-3 text-left active:bg-gray-50 dark:border-gray-700 dark:active:bg-gray-900"
-                  onClick={() => navigate(`/caregiver/${c.id}`)}
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-gray-900 dark:text-gray-100">{c.name}</p>
-                    {c.default_hourly_rate != null && (
-                      <p className="text-xs text-gray-500 dark:text-gray-400">${c.default_hourly_rate.toFixed(2)}/hr</p>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <StatusChip status={c.employment_status} />
-                    <span className="text-gray-300 dark:text-gray-600">›</span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
+          <CaregiverOrderList />
 
           {showAddCaregiver ? (
             <form onSubmit={handleAddCaregiver} className="space-y-3 border-t border-gray-100 pt-3 dark:border-gray-700">

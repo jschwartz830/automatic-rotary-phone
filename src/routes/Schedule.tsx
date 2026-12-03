@@ -79,25 +79,26 @@ function showAllKey(householdId: string): string {
   return `nannager:calendar-show-all:${householdId}`
 }
 
-// The combined all-caregivers week is the default; a parent who switches to a
-// single caregiver keeps that choice.
-function readShowAll(householdId: string | undefined): boolean {
-  if (!householdId) return true
+// Keep an explicit calendar view choice. Otherwise, use the configured caregiver
+// default when there is one, or open the combined view.
+function readShowAll(householdId: string | undefined, hasCustomOrder: boolean): boolean {
+  if (!householdId) return !hasCustomOrder
   try {
-    return localStorage.getItem(showAllKey(householdId)) !== '0'
+    const stored = localStorage.getItem(showAllKey(householdId))
+    return stored === null ? !hasCustomOrder : stored === '1'
   } catch {
-    return true
+    return !hasCustomOrder
   }
 }
 
 export function Schedule() {
   const { user } = useAuth()
   const { household, isParentOrCoAdmin, isNanny } = useHousehold()
-  const { caregivers, selectedCaregiverId: caregiverId, setSelectedCaregiverId, colorFor } = useSelectedCaregiver()
+  const { caregivers, hasCustomOrder, selectedCaregiverId: caregiverId, setSelectedCaregiverId, colorFor } = useSelectedCaregiver()
   const { timeFormat } = usePreferences()
   const navigate = useNavigate()
   const weekStartsOn: 0 | 1 = household?.week_start_day === 'monday' ? 1 : 0
-  const [showAll, setShowAllState] = useState<boolean>(() => readShowAll(household?.id))
+  const [showAll, setShowAllState] = useState<boolean>(() => readShowAll(household?.id, hasCustomOrder))
   function setShowAll(value: boolean) {
     setShowAllState(value)
     if (!household?.id) return
