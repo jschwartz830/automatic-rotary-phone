@@ -123,6 +123,8 @@ export type ShiftCategory = 'regular' | 'holiday' | 'special' | 'occasional'
 export interface ScheduleShift {
   id: string
   schedule_template_id: string
+  effective_start_date?: string | null
+  effective_end_date?: string | null
   day_of_week: number | null
   monthly_day: number | null
   monthly_week: 'first' | 'second' | 'third' | 'fourth' | 'last' | null

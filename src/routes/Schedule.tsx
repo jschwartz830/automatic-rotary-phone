@@ -8,7 +8,7 @@ import { useSelectedCaregiver } from '../context/SelectedCaregiverContext'
 import { supabase } from '../lib/supabase'
 import { logAuditEvent } from '../lib/audit'
 import { errorMessage } from '../lib/errors'
-import { formatDayRange, formatHours, isValidCalendarDate, toIsoDate } from '../lib/dates'
+import { formatDay, formatDayRange, formatHours, isValidCalendarDate, toIsoDate } from '../lib/dates'
 import { exceptionHours, generateShiftsForRange, scheduleExceptionHoursDelta, shiftHours } from '../lib/schedule'
 import { formatEntryRangeCompact, formatEntryTimeRange, formatTimeCompact, formatTimeOfDay } from '../lib/time'
 import { Card, Button, Field, inputClass, dateInputClass, timeInputClass } from '../components/Card'
@@ -93,7 +93,7 @@ function readShowAll(householdId: string | undefined, hasCustomOrder: boolean): 
 
 export function Schedule() {
   const { user } = useAuth()
-  const { household, isParentOrCoAdmin, isNanny } = useHousehold()
+  const { household, isParentOrCoAdmin, isNanny, coadminAllowed } = useHousehold()
   const { caregivers, hasCustomOrder, selectedCaregiverId: caregiverId, setSelectedCaregiverId, colorFor } = useSelectedCaregiver()
   const { timeFormat } = usePreferences()
   const navigate = useNavigate()
@@ -108,6 +108,11 @@ export function Schedule() {
       // In-memory choice still works when browser storage is blocked.
     }
   }
+  const canEditSchedule = isParentOrCoAdmin && coadminAllowed('edit_schedule')
+  const householdToday = household
+    ? new Intl.DateTimeFormat('sv-SE', { timeZone: household.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format()
+    : toIsoDate(new Date())
+  const [scheduleRevision, setScheduleRevision] = useState(0)
   const [templates, setTemplates] = useState<ScheduleTemplate[]>([])
   const [shifts, setShifts] = useState<Record<string, ScheduleShift[]>>({})
   const [leaveForWeek, setLeaveForWeek] = useState<LeaveRequest[]>([])
@@ -116,6 +121,11 @@ export function Schedule() {
   const [weekStart, setWeekStart] = useState<Date>(() => startOfWeek(new Date(), { weekStartsOn }))
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
   const [showAddShiftModal, setShowAddShiftModal] = useState(false)
+  const [editingShift, setEditingShift] = useState<{ shift: ScheduleShift; template: ScheduleTemplate } | null>(null)
+  const [effectiveDate, setEffectiveDate] = useState('')
+  const [removingShiftId, setRemovingShiftId] = useState<string | null>(null)
+  const [recurringError, setRecurringError] = useState<string | null>(null)
+  const [scheduleLoadError, setScheduleLoadError] = useState<string | null>(null)
   const [showRecurring, setShowRecurring] = useState(false)
   const [recurrenceChoice, setRecurrenceChoice] = useState<'weekly' | 'biweekly' | 'monthly' | 'once' | 'other'>('weekly')
   const [selectedDays, setSelectedDays] = useState<string[]>(['1'])
@@ -166,27 +176,35 @@ export function Schedule() {
 
   async function loadSchedule(ids: string[]) {
     const seq = loadSeq.current
-    const { data: templateRows } = await supabase
+    setScheduleLoadError(null)
+    const { data: templateRows, error: templateError } = await supabase
       .from('schedule_templates')
       .select('*')
       .in('caregiver_id', ids)
       .eq('active', true)
       .order('created_at')
+    if (seq !== loadSeq.current) return
+    if (templateError) {
+      setScheduleLoadError(errorMessage(templateError, 'Could not load recurring schedules.'))
+      return
+    }
     const ts = (templateRows ?? []) as ScheduleTemplate[]
-    let grouped: Record<string, ScheduleShift[]> = {}
+    const grouped: Record<string, ScheduleShift[]> = {}
     if (ts.length > 0) {
-      const { data: shiftRows } = await supabase
+      const { data: shiftRows, error: shiftError } = await supabase
         .from('schedule_shifts')
         .select('*')
         .in('schedule_template_id', ts.map((t) => t.id))
-      grouped = {}
+      if (seq !== loadSeq.current) return
+      if (shiftError) {
+        setScheduleLoadError(errorMessage(shiftError, 'Could not load recurring shifts.'))
+        return
+      }
       for (const shift of (shiftRows ?? []) as ScheduleShift[]) {
         grouped[shift.schedule_template_id] ??= []
         grouped[shift.schedule_template_id].push(shift)
       }
     }
-    // Drop responses for a view the user has already switched away from.
-    if (seq !== loadSeq.current) return
     setTemplates(ts)
     setShifts(grouped)
   }
@@ -237,13 +255,13 @@ export function Schedule() {
     if (viewIds.length === 0) return
     loadSchedule(viewIds)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewKey])
+  }, [viewKey, scheduleRevision])
 
   useEffect(() => {
     if (viewIds.length === 0) return
     loadWeek(viewIds, weekStart)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewKey, weekStart])
+  }, [viewKey, weekStart, scheduleRevision])
 
   // Live preview of the dates this in-progress add-shift form would generate,
   // shown before saving so a parent can sanity-check the recurrence pattern.
@@ -253,7 +271,7 @@ export function Schedule() {
   const PREVIEW_MAX_SHOWN = 6
   const previewOccurrences = (() => {
     if (!showAddShiftModal || recurrenceChoice === 'once') return []
-    const todayIso = toIsoDate(new Date())
+    const todayIso = editingShift ? effectiveDate : toIsoDate(new Date())
     const recurrenceType: RecurrenceType =
       recurrenceChoice === 'monthly'
         ? monthlyMode === 'date'
@@ -262,8 +280,9 @@ export function Schedule() {
         : recurrenceChoice === 'other'
           ? 'custom'
           : recurrenceChoice
-    const effectiveStartDate = recurrenceChoice === 'biweekly' ? biweeklyAnchorDate : todayIso
-    if (!isValidCalendarDate(effectiveStartDate)) return []
+    const effectiveStartDate = editingShift?.template.effective_start_date
+      ?? (recurrenceChoice === 'biweekly' ? biweeklyAnchorDate : todayIso)
+    if (!isValidCalendarDate(effectiveStartDate) || !isValidCalendarDate(todayIso)) return []
     const draftTemplate: ScheduleTemplate = {
       id: 'preview-template',
       caregiver_id: caregiverId ?? '',
@@ -271,7 +290,7 @@ export function Schedule() {
       recurrence_type: recurrenceType,
       recurrence_rule: {},
       effective_start_date: effectiveStartDate,
-      effective_end_date: null,
+      effective_end_date: editingShift?.template.effective_end_date ?? null,
       active: true,
       notes: null,
       created_by: null,
@@ -304,6 +323,7 @@ export function Schedule() {
   const previewHasMore = new Set(previewOccurrences.map((o) => o.date)).size > PREVIEW_MAX_SHOWN
 
   function resetShiftForm() {
+    setEditingShift(null)
     setRecurrenceChoice('weekly')
     setSelectedDays(['1'])
     setBiweeklyAnchorDate(toIsoDate(new Date()))
@@ -498,25 +518,103 @@ export function Schedule() {
     }
   }
 
-  async function handleDeleteShift(shift: ScheduleShift) {
-    if (!caregiverId) return
-    if (!window.confirm('Remove this recurring shift from every week going forward?')) return
-    await supabase.from('schedule_shifts').delete().eq('id', shift.id)
-    if (household) {
-      await logAuditEvent({
-        householdId: household.id,
-        actorUserId: user?.id ?? '',
-        entityType: 'schedule_shift',
-        entityId: shift.id,
-        action: 'delete',
-        before: {
-          day_of_week: shift.day_of_week,
-          start_time: shift.start_time,
-          end_time: shift.end_time,
-        },
+  function openShiftEditor(shift: ScheduleShift, template: ScheduleTemplate) {
+    resetShiftForm()
+    setRecurringError(null)
+    setEditingShift({ shift, template })
+    const type = template.recurrence_type
+    setRecurrenceChoice(type === 'custom' ? 'other' : type === 'weekly' || type === 'biweekly' ? type : 'monthly')
+    setSelectedDays(shift.day_of_week == null ? [] : [String(shift.day_of_week)])
+    setMonthlyMode(type === 'monthly_by_weekday' ? 'weekday' : 'date')
+    setMonthlyDate(String(shift.monthly_day ?? 1))
+    setMonthlyWeekday(String(shift.day_of_week ?? 1))
+    setMonthlyWeekOrdinal(shift.monthly_week ?? 'first')
+    setOtherDayOfWeek(String(shift.day_of_week ?? 1))
+    setOtherNote(shift.notes ?? '')
+    setStartTime(shift.start_time.slice(0, 5))
+    setEndTime(shift.end_time.slice(0, 5))
+    setBreakMinutes(String(shift.break_minutes))
+    setPaidBreak(shift.paid_break)
+    setCountsTowardGuaranteedHours(shift.counts_toward_guaranteed_hours)
+    setPaidIfFamilyCanceled(shift.paid_if_family_canceled)
+    setShiftCategory(shift.default_category)
+    setEffectiveDate(earliestEditDate(shift, template))
+    setShowAddShiftModal(true)
+  }
+
+  function earliestEditDate(shift: ScheduleShift, template: ScheduleTemplate) {
+    const start = shift.effective_start_date ?? template.effective_start_date
+    return start > householdToday ? start : householdToday
+  }
+
+  async function changeRecurringShift(shift: ScheduleShift, date: string, replacement?: Record<string, unknown>) {
+    if (!household || !user) throw new Error('Your household could not be loaded.')
+    const { error: changeError } = await supabase.rpc('change_recurring_shift', {
+      shift_id: shift.id,
+      effective_date: date,
+      replacement: replacement ?? null,
+    })
+    if (changeError) throw changeError
+
+    setScheduleRevision((current) => current + 1)
+    await logAuditEvent({
+      householdId: household.id,
+      actorUserId: user.id,
+      entityType: 'schedule_shift',
+      entityId: shift.id,
+      action: replacement ? 'update' : 'delete',
+      before: { ...shift },
+      after: { ...replacement, effective_date: date },
+    })
+  }
+
+  async function handleEditShift(e: FormEvent) {
+    e.preventDefault()
+    if (!editingShift || submitting) return
+    setSubmitting(true)
+    setError(null)
+    try {
+      if (!isValidCalendarDate(effectiveDate) || effectiveDate < earliestEditDate(editingShift.shift, editingShift.template)) {
+        throw new Error('Choose a valid effective date on or after the shift starts.')
+      }
+      const type = editingShift.template.recurrence_type
+      if ((type === 'weekly' || type === 'biweekly') && selectedDays.length === 0) {
+        throw new Error('Choose a day of the week.')
+      }
+      await changeRecurringShift(editingShift.shift, effectiveDate, {
+        day_of_week: type === 'monthly_by_date' ? null : Number(type === 'monthly_by_weekday'
+          ? monthlyWeekday : type === 'custom' ? otherDayOfWeek : selectedDays[0]),
+        monthly_day: type === 'monthly_by_date' ? Number(monthlyDate) : null,
+        monthly_week: type === 'monthly_by_weekday' ? monthlyWeekOrdinal : null,
+        start_time: startTime,
+        end_time: endTime,
+        break_minutes: Number(breakMinutes) || 0,
+        paid_break: paidBreak,
+        counts_toward_guaranteed_hours: countsTowardGuaranteedHours,
+        paid_if_family_canceled: paidIfFamilyCanceled,
+        default_category: shiftCategory,
+        notes: otherNote || null,
       })
+      setShowAddShiftModal(false)
+      resetShiftForm()
+    } catch (err) {
+      setError(errorMessage(err, 'Could not update recurring shift.'))
+    } finally {
+      setSubmitting(false)
     }
-    await reloadSchedule()
+  }
+
+  async function handleDeleteShift(shift: ScheduleShift) {
+    if (removingShiftId || !window.confirm('Remove this recurring shift from today onward? Earlier shifts will stay on the calendar.')) return
+    setRemovingShiftId(shift.id)
+    setRecurringError(null)
+    try {
+      await changeRecurringShift(shift, householdToday)
+    } catch (err) {
+      setRecurringError(errorMessage(err, 'Could not remove recurring shift.'))
+    } finally {
+      setRemovingShiftId(null)
+    }
   }
 
   function resetExceptionForm() {
@@ -619,14 +717,15 @@ export function Schedule() {
   const allShifts = templates.flatMap((t) =>
     (shifts[t.id] ?? []).map((s) => ({
       ...s,
-      templateName: t.name,
+      template: t,
       recurrenceType: t.recurrence_type,
       caregiverId: t.caregiver_id,
     }))
   )
-  const sortedShifts = [...allShifts].sort(
-    (a, b) => (a.day_of_week ?? a.monthly_day ?? 0) - (b.day_of_week ?? b.monthly_day ?? 0)
-  )
+  const sortedShifts = allShifts.filter((shift) =>
+    (!shift.effective_end_date || shift.effective_end_date >= householdToday)
+    && (!shift.template.effective_end_date || shift.template.effective_end_date >= householdToday)
+  ).sort((a, b) => (a.day_of_week ?? a.monthly_day ?? 0) - (b.day_of_week ?? b.monthly_day ?? 0))
   const shiftsById: Record<string, ScheduleShift> = Object.fromEntries(allShifts.map((s) => [s.id, s]))
 
   function caregiverName(id: string): string {
@@ -722,12 +821,14 @@ export function Schedule() {
     <div className="space-y-4 p-4">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-bold text-gray-900 dark:text-gray-50">Calendar</h1>
-        {isParentOrCoAdmin && (
+        {canEditSchedule && (
           <Button variant="secondary" onClick={() => { resetShiftForm(); setShowAddShiftModal(true) }}>
             + Recurring shift
           </Button>
         )}
       </div>
+
+      {scheduleLoadError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{scheduleLoadError}</p>}
 
       {canShowAll ? (
         <CaregiverSelect
@@ -1177,15 +1278,34 @@ export function Schedule() {
                           {formatHours(shiftHours(shift))} per shift
                           {shift.notes ? ` · ${shift.notes}` : ''}
                         </p>
+                        {shift.effective_end_date ? (
+                          <p className="text-xs text-gray-500 dark:text-gray-400">Through {formatDay(shift.effective_end_date)}</p>
+                        ) : shift.effective_start_date && shift.effective_start_date > householdToday && (
+                          <p className="text-xs text-gray-500 dark:text-gray-400">Starts {formatDay(shift.effective_start_date)}</p>
+                        )}
                       </div>
                     </div>
-                    {isParentOrCoAdmin && (
-                      <button
-                        className="shrink-0 text-xs text-red-600 underline dark:text-red-400"
-                        onClick={() => handleDeleteShift(shift)}
-                      >
-                        Remove
-                      </button>
+                    {canEditSchedule && (
+                      <div className="flex shrink-0 items-center gap-3">
+                        {!shift.effective_end_date && (
+                          <button
+                            type="button"
+                            className="text-xs text-gray-700 underline dark:text-gray-200"
+                            disabled={removingShiftId !== null}
+                            onClick={() => openShiftEditor(shift, shift.template)}
+                          >
+                            Edit
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="text-xs text-red-600 underline dark:text-red-400"
+                          disabled={removingShiftId !== null}
+                          onClick={() => handleDeleteShift(shift)}
+                        >
+                          {removingShiftId === shift.id ? 'Removing…' : 'Remove'}
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -1195,10 +1315,27 @@ export function Schedule() {
         </div>
       )}
 
+      {recurringError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{recurringError}</p>}
+
       {showAddShiftModal && (
-        <Modal title="Add shift" onClose={() => setShowAddShiftModal(false)}>
-          <form onSubmit={handleAddShift} className="space-y-3">
-            {caregivers.length > 1 && (
+        <Modal title={editingShift ? 'Edit recurring shift' : 'Add shift'} onClose={() => {
+          if (!submitting) setShowAddShiftModal(false)
+        }}>
+          <form onSubmit={editingShift ? handleEditShift : handleAddShift} className="space-y-3">
+            {editingShift && (
+              <Field label="Apply changes from">
+                <input
+                  type="date"
+                  className={dateInputClass}
+                  min={earliestEditDate(editingShift.shift, editingShift.template)}
+                  max={editingShift.template.effective_end_date ?? undefined}
+                  value={effectiveDate}
+                  onChange={(e) => setEffectiveDate(e.target.value)}
+                  required
+                />
+              </Field>
+            )}
+            {!editingShift && caregivers.length > 1 && (
               <Field label="For">
                 <CaregiverSelect compact />
               </Field>
@@ -1207,6 +1344,7 @@ export function Schedule() {
               <select
                 className={inputClass}
                 value={recurrenceChoice}
+                disabled={editingShift !== null}
                 onChange={(e) => setRecurrenceChoice(e.target.value as typeof recurrenceChoice)}
               >
                 <option value="weekly">Weekly (choose day or days)</option>
@@ -1227,10 +1365,13 @@ export function Schedule() {
                       <button
                         key={d}
                         type="button"
+                        aria-label={d}
+                        aria-pressed={checked}
                         onClick={() =>
-                          setSelectedDays((prev) =>
-                            checked ? prev.filter((x) => x !== val) : [...prev, val].sort()
-                          )
+                          setSelectedDays((prev) => {
+                            if (editingShift) return [val]
+                            return checked ? prev.filter((x) => x !== val) : [...prev, val].sort()
+                          })
                         }
                         className={`flex h-10 w-10 items-center justify-center rounded-full text-xs font-semibold transition-colors ${
                           checked
@@ -1246,7 +1387,7 @@ export function Schedule() {
               </Field>
             )}
 
-            {recurrenceChoice === 'biweekly' && (
+            {!editingShift && recurrenceChoice === 'biweekly' && (
               <Field label="First on-week starts">
                 <input
                   type="date"
@@ -1266,6 +1407,7 @@ export function Schedule() {
                   <select
                     className={inputClass}
                     value={monthlyMode}
+                    disabled={editingShift !== null}
                     onChange={(e) => setMonthlyMode(e.target.value as 'date' | 'weekday')}
                   >
                     <option value="date">On a specific day of the month</option>
@@ -1341,10 +1483,10 @@ export function Schedule() {
             )}
 
             <Field label="Start time">
-              <input type="time" className={timeInputClass} value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+              <input type="time" className={timeInputClass} required value={startTime} onChange={(e) => setStartTime(e.target.value)} />
             </Field>
             <Field label="End time">
-              <input type="time" className={timeInputClass} value={endTime} onChange={(e) => setEndTime(e.target.value)} />
+              <input type="time" className={timeInputClass} required value={endTime} onChange={(e) => setEndTime(e.target.value)} />
             </Field>
             <Field label="Break (minutes)">
               <input
@@ -1406,9 +1548,9 @@ export function Schedule() {
                 </p>
               </div>
             )}
-            {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+            {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
             <div className="flex gap-2 pt-1">
-              <Button type="button" variant="secondary" className="flex-1" onClick={() => setShowAddShiftModal(false)}>
+              <Button type="button" variant="secondary" className="flex-1" disabled={submitting} onClick={() => setShowAddShiftModal(false)}>
                 Cancel
               </Button>
               <Button type="submit" className="flex-1" disabled={submitting}>

@@ -38,7 +38,7 @@ export function generateShiftsForRange(
 
       if (withinEffectiveRange) {
         for (const shift of shifts) {
-          if (matchesRecurrence(template, shift, cursor, templateStart)) {
+          if (shiftAppliesOn(shift, dateStr) && matchesRecurrence(template, shift, cursor, templateStart)) {
             occurrences.push({ date: dateStr, shift, template })
           }
         }
@@ -48,6 +48,11 @@ export function generateShiftsForRange(
   }
 
   return occurrences.sort((a, b) => a.date.localeCompare(b.date))
+}
+
+function shiftAppliesOn(shift: ScheduleShift, date: string): boolean {
+  return (!shift.effective_start_date || date >= shift.effective_start_date)
+    && (!shift.effective_end_date || date <= shift.effective_end_date)
 }
 
 function matchesRecurrence(
@@ -158,10 +163,13 @@ export function scheduleExceptionHoursDelta(
   for (const exception of exceptions) {
     if (exception.status !== 'approved') continue
     if (options.onlyGuaranteed && !exception.counts_toward_guaranteed_hours) continue
-    const hours = exceptionHours(exception, shiftsById)
     const original = exception.original_schedule_shift_id
       ? shiftsById[exception.original_schedule_shift_id]
       : undefined
+    // A one-day change to an ended series must not affect other shifts on
+    // that date. Independent pay exceptions are handled separately.
+    if (exception.exception_type !== 'added_shift' && original && !shiftAppliesOn(original, exception.date)) continue
+    const hours = exceptionHours(exception, shiftsById)
     const originalHours = original ? shiftHours(original) : 0
     switch (exception.exception_type) {
       case 'added_shift':
