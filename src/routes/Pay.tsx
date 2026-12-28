@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useHousehold } from '../context/HouseholdContext'
+import { useToast } from '../context/ToastContext'
 import { useSelectedCaregiver } from '../context/SelectedCaregiverContext'
 import { supabase } from '../lib/supabase'
 import { logAuditEvent } from '../lib/audit'
 import { errorMessage } from '../lib/errors'
 import { formatDay, formatDayRange, formatHours, formatMoney } from '../lib/dates'
 import { exportDailyDetail } from '../lib/payExportActions'
+import { archiveTimesheet, restoreTimesheet, setPaymentArchived, type Actor, type Undo } from '../lib/recordActions'
 import { formatPaymentMethod, paymentDisplayStatus } from '../lib/payPeriod'
 import { computeDueDate, computePeriodTotals, paymentFieldsFromTimesheet, timesheetHourFields } from '../lib/payTotals'
 import { Card, Button } from '../components/Card'
@@ -30,9 +33,11 @@ const PAYABLE_STATUSES: readonly string[] = ['due', 'overdue', 'upcoming', 'part
 
 export function Pay() {
   const { user } = useAuth()
+  const { showToast, dataVersion } = useToast()
   const { household, isNanny, isParentOrCoAdmin, coadminAllowed, caregiverProfile } = useHousehold()
   const canExport = isParentOrCoAdmin && coadminAllowed('export_records')
   const { caregivers, selectedCaregiverId: caregiverId } = useSelectedCaregiver()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [timesheets, setTimesheets] = useState<Timesheet[]>([])
   const [payments, setPayments] = useState<PaymentRecord[]>([])
   const [showForm, setShowForm] = useState(false)
@@ -121,7 +126,15 @@ export function Pay() {
 
   useEffect(() => {
     if (caregiverId) loadData(caregiverId)
-  }, [caregiverId])
+  }, [caregiverId, dataVersion])
+
+  // Home's timesheet cards link here with ?timesheet=<id>.
+  useEffect(() => {
+    const linkedId = searchParams.get('timesheet')
+    if (!linkedId || !timesheets.some((t) => t.id === linkedId)) return
+    setDetailTimesheetId(linkedId)
+    setSearchParams({}, { replace: true })
+  }, [searchParams, setSearchParams, timesheets])
 
   async function exportDaily(type: 'timesheets' | 'payments') {
     if (!caregiverId) return
@@ -215,6 +228,7 @@ export function Pay() {
       }
 
       setDetailTimesheetId(null)
+      showToast('Timesheet approved · payment added')
       await loadData(caregiverId)
     } catch (err) {
       setError(errorMessage(err, 'Could not approve timesheet.'))
@@ -247,111 +261,29 @@ export function Pay() {
     setEditingTimesheet(timesheet)
   }
 
-  // No confirm prompt: archiving is a soft delete that the Archived section
-  // restores, and a modal on every swipe would defeat the gesture.
-  async function archiveTimesheet(timesheet: Timesheet) {
+  // No confirm prompt: archiving is a soft delete with an Undo, and the
+  // Archived section restores it later.
+  async function runArchive(id: string, message: string, action: (actor: Actor) => Promise<Undo>) {
+    if (!household || !user) return
     setError(null)
-    setArchivingId(timesheet.id)
+    setArchivingId(id)
     try {
-      const deletedAt = new Date().toISOString()
-      const { error: payDeleteError } = await supabase
-        .from('payment_records')
-        .update({ deleted_at: deletedAt })
-        .eq('timesheet_id', timesheet.id)
-      if (payDeleteError) throw payDeleteError
-
-      const { error: tsDeleteError } = await supabase
-        .from('timesheets')
-        .update({ deleted_at: deletedAt })
-        .eq('id', timesheet.id)
-      if (tsDeleteError) throw tsDeleteError
-
-      if (household) {
-        await logAuditEvent({
-          householdId: household.id,
-          actorUserId: user?.id ?? '',
-          entityType: 'timesheet',
-          entityId: timesheet.id,
-          action: 'archive',
-        })
-      }
-
+      showToast(message, await action({ householdId: household.id, userId: user.id }))
       setDetailTimesheetId(null)
-      if (caregiverId) await loadData(caregiverId)
-    } catch (err) {
-      setError(errorMessage(err, 'Could not archive timesheet.'))
-    } finally {
-      setArchivingId(null)
-    }
-  }
-
-  async function restoreTimesheet(timesheet: Timesheet) {
-    setError(null)
-    setArchivingId(timesheet.id)
-    try {
-      const { error: payRestoreError } = await supabase
-        .from('payment_records')
-        .update({ deleted_at: null })
-        .eq('timesheet_id', timesheet.id)
-      if (payRestoreError) throw payRestoreError
-
-      const { error: tsRestoreError } = await supabase
-        .from('timesheets')
-        .update({ deleted_at: null })
-        .eq('id', timesheet.id)
-      if (tsRestoreError) throw tsRestoreError
-
-      if (household) {
-        await logAuditEvent({
-          householdId: household.id,
-          actorUserId: user?.id ?? '',
-          entityType: 'timesheet',
-          entityId: timesheet.id,
-          action: 'restore',
-        })
-      }
-
-      setDetailTimesheetId(null)
-      if (caregiverId) await loadData(caregiverId)
-    } catch (err) {
-      setError(errorMessage(err, 'Could not restore timesheet.'))
-    } finally {
-      setArchivingId(null)
-    }
-  }
-
-  // A payment record can be archived on its own -- previously it could only
-  // be soft-deleted as a side effect of archiving its timesheet, which left
-  // no way to clear a payment raised in error without also losing the
-  // timesheet behind it. Restoring a timesheet still restores its payments.
-  async function setPaymentArchived(payment: PaymentRecord, archived: boolean) {
-    if (!household) return
-    setError(null)
-    setArchivingId(payment.id)
-    try {
-      const { error: updateError } = await supabase
-        .from('payment_records')
-        .update({ deleted_at: archived ? new Date().toISOString() : null })
-        .eq('id', payment.id)
-      if (updateError) throw updateError
-
-      await logAuditEvent({
-        householdId: household.id,
-        actorUserId: user?.id ?? '',
-        entityType: 'payment_record',
-        entityId: payment.id,
-        action: archived ? 'archive' : 'restore',
-        before: { status: payment.status, gross_pay_due: payment.gross_pay_due },
-      })
-
       setDetailPaymentId(null)
-      if (caregiverId) await loadData(caregiverId)
+      await reload()
     } catch (err) {
-      setError(errorMessage(err, archived ? 'Could not archive payment.' : 'Could not restore payment.'))
+      setError(errorMessage(err, 'Could not save that change.'))
     } finally {
       setArchivingId(null)
     }
   }
+
+  const archiveTimesheetRow = (t: Timesheet) => runArchive(t.id, 'Timesheet archived', (actor) => archiveTimesheet(actor, t.id))
+  const restoreTimesheetRow = (t: Timesheet) =>
+    runArchive(t.id, 'Timesheet restored', (actor) => restoreTimesheet(actor, t.id, t.deleted_at!))
+  const archivePaymentRow = (p: PaymentRecord, archived: boolean) =>
+    runArchive(p.id, archived ? 'Payment archived' : 'Payment restored', (actor) => setPaymentArchived(actor, p, archived))
 
   // Spec 11's role matrix lists "Mark payment made" as Yes/Optional for a
   // co-admin, and migration 0014 already added the mark_payment_made RLS key
@@ -455,7 +387,7 @@ export function Pay() {
                 {
                   label: 'Archive',
                   tone: 'archive' as const,
-                  onAction: () => setPaymentArchived(p, true),
+                  onAction: () => archivePaymentRow(p, true),
                   disabled: archivingId === p.id,
                 },
               ]
@@ -684,7 +616,7 @@ export function Pay() {
                         {
                           label: 'Archive',
                           tone: 'archive' as const,
-                          onAction: () => archiveTimesheet(t),
+                          onAction: () => archiveTimesheetRow(t),
                           disabled: archivingId === t.id,
                         },
                       ]
@@ -742,7 +674,7 @@ export function Pay() {
                   contentClassName="bg-white px-4 py-2 dark:bg-gray-800"
                   openLabel={`Open archived timesheet for ${t.period_start} to ${t.period_end}`}
                   onOpen={() => setDetailTimesheetId(t.id)}
-                  leadingAction={{ label: 'Restore', tone: 'restore', onAction: () => restoreTimesheet(t) }}
+                  leadingAction={{ label: 'Restore', tone: 'restore', onAction: () => restoreTimesheetRow(t) }}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -757,7 +689,7 @@ export function Pay() {
                       className="shrink-0 text-xs text-blue-600 underline dark:text-blue-400"
                       onClick={(e) => {
                         e.stopPropagation()
-                        restoreTimesheet(t)
+                        restoreTimesheetRow(t)
                       }}
                     >
                       Restore
@@ -791,7 +723,7 @@ export function Pay() {
                   onOpen={() => setDetailPaymentId(p.id)}
                   leadingAction={
                     coadminAllowed('mark_payment_made')
-                      ? { label: 'Restore', tone: 'restore', onAction: () => setPaymentArchived(p, false) }
+                      ? { label: 'Restore', tone: 'restore', onAction: () => archivePaymentRow(p, false) }
                       : null
                   }
                 >
@@ -809,7 +741,7 @@ export function Pay() {
                         className="shrink-0 text-xs text-blue-600 underline dark:text-blue-400"
                         onClick={(e) => {
                           e.stopPropagation()
-                          setPaymentArchived(p, false)
+                          archivePaymentRow(p, false)
                         }}
                       >
                         Restore
@@ -889,7 +821,7 @@ export function Pay() {
                     variant="secondary"
                     className="flex-1"
                     disabled={archivingId === detailTimesheet.id}
-                    onClick={() => restoreTimesheet(detailTimesheet)}
+                    onClick={() => restoreTimesheetRow(detailTimesheet)}
                   >
                     {archivingId === detailTimesheet.id ? 'Restoring…' : 'Restore'}
                   </Button>
@@ -899,7 +831,7 @@ export function Pay() {
                       variant="danger"
                       className="flex-1"
                       disabled={archivingId === detailTimesheet.id}
-                      onClick={() => archiveTimesheet(detailTimesheet)}
+                      onClick={() => archiveTimesheetRow(detailTimesheet)}
                     >
                       {archivingId === detailTimesheet.id ? 'Archiving…' : 'Archive'}
                     </Button>
@@ -983,7 +915,7 @@ export function Pay() {
                       variant="secondary"
                       className="flex-1"
                       disabled={archivingId === detailPayment.id}
-                      onClick={() => setPaymentArchived(detailPayment, false)}
+                      onClick={() => archivePaymentRow(detailPayment, false)}
                     >
                       {archivingId === detailPayment.id ? 'Restoring…' : 'Restore'}
                     </Button>
@@ -994,7 +926,7 @@ export function Pay() {
                       variant="danger"
                       className="flex-1"
                       disabled={archivingId === detailPayment.id}
-                      onClick={() => setPaymentArchived(detailPayment, true)}
+                      onClick={() => archivePaymentRow(detailPayment, true)}
                     >
                       {archivingId === detailPayment.id ? 'Archiving…' : 'Archive'}
                     </Button>

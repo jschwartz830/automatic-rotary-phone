@@ -8,6 +8,31 @@ items that need your decision rather than ones already resolved.
 
 ---
 
+## 2026-12-28 — Usability pass 3/5: quick actions on Home, and Undo
+
+- **Home "Needs you".** Parents can approve time, approve or decline leave,
+  and mark payments paid from Home, for every caregiver at once. Buttons
+  follow co-admin permissions. Leave with no hours opens for editing instead.
+  Timesheet and leave cards open that exact record.
+- **Clock in/out on the nanny's Home**, using the same card as Time. Clocking
+  out asks about an unpaid break, starting from the scheduled shift's break;
+  before, a clocked shift never recorded one.
+- **"Log all"** for shifts from the last two weeks that weren't logged. The
+  list is no longer cut off at five.
+- **Undo** for 7 seconds after approving time or leave, declining, logging
+  shifts, marking paid, archiving, and restoring. Undoing leave adds a
+  balancing ledger row, since the ledger is append-only. Approving a timesheet
+  has no Undo because it creates a payment.
+- **Nannies see their archived entries** and can restore unapproved ones.
+- **Fixes found on the way:** paying the rest of a part-paid payment now adds
+  to what was paid instead of replacing it; corrected payments no longer show
+  as overdue; restoring a timesheet no longer brings back payments that were
+  archived separately; and a failed PTO balance update now shows an error.
+- Shared writes live in `lib/recordActions.ts`; the message is
+  `context/ToastContext.tsx`.
+
+---
+
 ## 2026-12-28 — Usability pass 2/5: split the Pay and Schedule screens
 
 - No intended behavior change. `Pay.tsx` went from about 2,600 lines to 1,000
