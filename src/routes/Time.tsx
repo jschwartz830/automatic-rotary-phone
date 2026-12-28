@@ -299,8 +299,10 @@ export function Time() {
       .update({ status: 'approved', updated_by: user?.id ?? null })
       .eq('id', entry.id)
     if (approveError) {
-      setError(errorMessage(approveError, 'Could not approve entry.'))
-      return
+      const message = errorMessage(approveError, 'Could not approve entry.')
+      setError(message)
+      setEditError(message)
+      return false
     }
     if (household) {
       await logAuditEvent({
@@ -314,6 +316,7 @@ export function Time() {
       })
     }
     if (caregiverId) await loadEntries(caregiverId)
+    return true
   }
 
   async function approveEntries(toApprove: TimeEntry[]) {
@@ -492,24 +495,29 @@ export function Time() {
     }
   }
 
+  function editValuesFor(entry: TimeEntry) {
+    return {
+      date: entry.date,
+      // Prefer stored manual times; fall back to clock times for clock entries.
+      start:
+        entry.manual_start_time?.slice(0, 5) ??
+        (entry.clock_in_at ? new Date(entry.clock_in_at).toTimeString().slice(0, 5) : DEFAULT_START_TIME),
+      end:
+        entry.manual_end_time?.slice(0, 5) ??
+        (entry.clock_out_at ? new Date(entry.clock_out_at).toTimeString().slice(0, 5) : DEFAULT_END_TIME),
+      breakMinutes: String(entry.break_minutes),
+      note: (isNanny ? entry.nanny_note : entry.parent_note) ?? '',
+    }
+  }
+
   function openDetail(entry: TimeEntry) {
+    const values = editValuesFor(entry)
     setDetailEntryId(entry.id)
-    setEditDate(entry.date)
-    // Prefer stored manual times; fall back to clock times for clock entries.
-    setEditStart(
-      entry.manual_start_time?.slice(0, 5) ??
-        (entry.clock_in_at
-          ? new Date(entry.clock_in_at).toTimeString().slice(0, 5)
-          : DEFAULT_START_TIME)
-    )
-    setEditEnd(
-      entry.manual_end_time?.slice(0, 5) ??
-        (entry.clock_out_at
-          ? new Date(entry.clock_out_at).toTimeString().slice(0, 5)
-          : DEFAULT_END_TIME)
-    )
-    setEditBreak(String(entry.break_minutes))
-    setEditNote(isNanny ? (entry.nanny_note ?? '') : (entry.parent_note ?? ''))
+    setEditDate(values.date)
+    setEditStart(values.start)
+    setEditEnd(values.end)
+    setEditBreak(values.breakMinutes)
+    setEditNote(values.note)
     setEditError(null)
     setShowForm(false)
   }
@@ -519,7 +527,28 @@ export function Time() {
     setEditError(null)
   }
 
-  async function handleSaveEdit(entry: TimeEntry) {
+  function editIsDirty(entry: TimeEntry) {
+    const saved = editValuesFor(entry)
+    return (
+      editDate !== saved.date ||
+      editStart !== saved.start ||
+      editEnd !== saved.end ||
+      editBreak !== saved.breakMinutes ||
+      editNote !== saved.note
+    )
+  }
+
+  // Approving from the sheet approves what's on screen, so any edits are saved
+  // in the same step rather than dropped.
+  async function handleApproveFromSheet(entry: TimeEntry) {
+    if (editIsDirty(entry)) {
+      await handleSaveEdit(entry, true)
+    } else if (await approveEntry(entry)) {
+      closeDetail()
+    }
+  }
+
+  async function handleSaveEdit(entry: TimeEntry, approve = false) {
     if (!household) return
     if (!isValidCalendarDate(editDate)) {
       setEditError('Invalid date. Please pick a valid date.')
@@ -540,6 +569,7 @@ export function Time() {
         updated_by: user?.id ?? null,
         ...(isNanny ? { nanny_note: editNote || null } : { parent_note: editNote || null }),
         ...methodUpdate,
+        ...(approve ? { status: 'approved' as const } : {}),
       }
       const { error: updateError } = await supabase
         .from('time_entries')
@@ -562,6 +592,18 @@ export function Time() {
         },
         after: { date: editDate, manual_start_time: editStart, manual_end_time: editEnd, break_minutes: Number(editBreak) || 0, paid_hours: paidHours },
       })
+
+      if (approve) {
+        await logAuditEvent({
+          householdId: household.id,
+          actorUserId: user?.id ?? '',
+          entityType: 'time_entry',
+          entityId: entry.id,
+          action: 'approve',
+          before: { status: entry.status },
+          after: { status: 'approved' },
+        })
+      }
 
       setDetailEntryId(null)
       if (caregiverId) await loadEntries(caregiverId)
@@ -1110,8 +1152,8 @@ export function Time() {
 
             <div className="flex flex-wrap gap-2 border-t border-gray-100 pt-3 dark:border-gray-700">
               {canApprove(detailEntry) && (
-                <Button className="flex-1" onClick={() => approveEntry(detailEntry)}>
-                  Approve
+                <Button className="flex-1" disabled={editSaving} onClick={() => handleApproveFromSheet(detailEntry)}>
+                  {editIsDirty(detailEntry) ? 'Save & approve' : 'Approve'}
                 </Button>
               )}
               {detailEntry.deleted_at

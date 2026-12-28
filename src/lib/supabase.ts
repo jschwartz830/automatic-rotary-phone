@@ -18,6 +18,13 @@ if (!isSupabaseConfigured) {
 // back to a syntactically valid placeholder so the module always loads; the
 // UI checks isSupabaseConfigured separately and never issues real calls in
 // that case.
+// Password-reset emails land here with their result in the URL hash. The client
+// consumes that hash while it initializes, so note what kind of link it was
+// before that happens.
+const landingParams = new URLSearchParams(window.location.hash.replace(/^#\/?/, ''))
+export const openedFromRecoveryLink = landingParams.get('type') === 'recovery'
+export const authLinkError = landingParams.get('error_description')
+
 export const supabase = createClient(
   isSupabaseConfigured ? supabaseUrl : 'https://placeholder.supabase.co',
   isSupabaseConfigured ? supabaseAnonKey : 'placeholder-anon-key',

@@ -257,7 +257,13 @@ export function PTO() {
     }
   }
 
-  async function reviewRequest(request: LeaveRequest, status: 'approved' | 'rejected') {
+  async function reviewRequest(request: LeaveRequest, status: 'approved' | 'rejected'): Promise<boolean> {
+    // Without hours nothing would come off the balance, so ask for them first.
+    if (status === 'approved' && !request.hours_requested) {
+      openDetail(request)
+      setError('Enter the hours for this leave, then approve it.')
+      return false
+    }
     setError(null)
     try {
       const { error: updateError } = await supabase
@@ -285,9 +291,32 @@ export function PTO() {
       })
 
       if (caregiverId) await loadRequests(caregiverId)
+      return true
     } catch (err) {
       setError(errorMessage(err, 'Could not update request.'))
+      return false
     }
+  }
+
+  function detailIsDirty(request: LeaveRequest) {
+    return (
+      leaveType !== request.leave_type ||
+      startDate !== request.start_date ||
+      endDate !== request.end_date ||
+      hours !== (request.hours_requested != null ? String(request.hours_requested) : '') ||
+      note !== ((isNanny ? request.nanny_note : request.parent_note) ?? '')
+    )
+  }
+
+  // Approving from the sheet approves what's on screen, so edits are saved
+  // first rather than dropped.
+  async function approveFromSheet(request: LeaveRequest) {
+    if (!Number(hours)) {
+      setError('Enter the hours for this leave, then approve it.')
+      return
+    }
+    const current = detailIsDirty(request) ? await saveDetail(request) : request
+    if (current && (await reviewRequest(current, 'approved'))) closeDetail()
   }
 
   function openDetail(request: LeaveRequest) {
@@ -314,10 +343,16 @@ export function PTO() {
   async function handleEditSubmit(e: FormEvent) {
     e.preventDefault()
     const original = requests.find((r) => r.id === detailId)
-    if (!detailId || !original || !caregiverId || !household) return
+    if (original && (await saveDetail(original))) closeDetail()
+  }
+
+  /** Saves the open sheet's fields; returns the updated request, or null if it failed. */
+  async function saveDetail(original: LeaveRequest): Promise<LeaveRequest | null> {
+    if (!caregiverId || !household) return null
+    const detailId = original.id
     if (!isValidCalendarDate(startDate) || (endDate && !isValidCalendarDate(endDate))) {
       setError('That date does not exist. Please pick a valid date.')
-      return
+      return null
     }
 
     setSubmitting(true)
@@ -330,16 +365,17 @@ export function PTO() {
       // pointing at the original policy even though the type it now names
       // is different.
       const policy = policies.find((p) => p.leave_type === leaveType)
+      const changes = {
+        leave_type: leaveType,
+        leave_policy_id: policy?.id ?? null,
+        start_date: startDate,
+        end_date: endDate || startDate,
+        hours_requested: newHours,
+        ...(isNanny ? { nanny_note: note || null } : { parent_note: note || null }),
+      }
       const { error: updateError } = await supabase
         .from('leave_requests')
-        .update({
-          leave_type: leaveType,
-          leave_policy_id: policy?.id ?? null,
-          start_date: startDate,
-          end_date: endDate || startDate,
-          hours_requested: newHours,
-          ...(isNanny ? { nanny_note: note || null } : { parent_note: note || null }),
-        })
+        .update(changes)
         .eq('id', detailId)
       if (updateError) throw updateError
 
@@ -371,10 +407,11 @@ export function PTO() {
         after: { leaveType, startDate, endDate, hours: newHours },
       })
 
-      closeDetail()
       await loadRequests(caregiverId)
+      return { ...original, ...changes }
     } catch (err) {
       setError(errorMessage(err, 'Could not save changes.'))
+      return null
     } finally {
       setSubmitting(false)
     }
@@ -622,7 +659,8 @@ export function PTO() {
               <input
                 type="number"
                 step="0.25"
-                min="0"
+                min="0.25"
+                required
                 className={inputClass}
                 value={hours}
                 onChange={(e) => setHours(e.target.value)}
@@ -800,7 +838,8 @@ export function PTO() {
                   <input
                     type="number"
                     step="0.25"
-                    min="0"
+                    min="0.25"
+                    required
                     className={inputClass}
                     value={hours}
                     onChange={(e) => setHours(e.target.value)}
@@ -829,10 +868,10 @@ export function PTO() {
               <div className="flex flex-wrap gap-2 border-t border-gray-100 pt-3 dark:border-gray-700">
                 {detailRequest.status === 'requested' && !detailRequest.archived_at && (
                   <>
-                    <Button className="flex-1" onClick={() => reviewRequest(detailRequest, 'approved')}>
-                      Approve
+                    <Button className="flex-1" disabled={submitting} onClick={() => approveFromSheet(detailRequest)}>
+                      {detailIsDirty(detailRequest) ? 'Save & approve' : 'Approve'}
                     </Button>
-                    <Button variant="secondary" className="flex-1" onClick={() => reviewRequest(detailRequest, 'rejected')}>
+                    <Button variant="secondary" className="flex-1" onClick={async () => { if (await reviewRequest(detailRequest, 'rejected')) closeDetail() }}>
                       Reject
                     </Button>
                   </>

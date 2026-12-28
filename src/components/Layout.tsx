@@ -14,6 +14,7 @@ const NANNY_TABS = [
   { to: '/time', label: 'Time', icon: '⏱️' },
   { to: '/pto', label: 'PTO', icon: '🌴' },
   { to: '/pay', label: 'Pay', icon: '💵' },
+  { to: '/more', label: 'More', icon: '⋯' },
 ]
 
 export function Layout() {

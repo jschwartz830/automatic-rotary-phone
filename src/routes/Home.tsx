@@ -6,7 +6,7 @@ import { useHousehold } from '../context/HouseholdContext'
 import { usePreferences, type TimeFormat } from '../context/PreferencesContext'
 import { formatDateTime, formatTimeOfDay } from '../lib/time'
 import { useSelectedCaregiver } from '../context/SelectedCaregiverContext'
-import { formatDay, formatHours, formatMoney, toIsoDate } from '../lib/dates'
+import { deviceTimezone, formatDay, formatHours, formatMoney, sameClock, toIsoDate } from '../lib/dates'
 import { supabase } from '../lib/supabase'
 import { buildWeeklySummaryCards, computeReminders, type LeaveBalanceSummary, type ReminderCard } from '../lib/reminders'
 import { computeLeaveBalance, computeLeaveBalanceFromLedger } from '../lib/leave'
@@ -171,8 +171,6 @@ interface SetupChecklistItem {
   route: string
 }
 
-const HOUSEHOLD_DEFAULT_TIMEZONE = 'America/New_York'
-
 function setupDismissedKey(householdId: string): string {
   return `nanny-ledger:setup-checklist-dismissed:${householdId}`
 }
@@ -226,8 +224,8 @@ function buildSetupChecklist(input: {
     },
     {
       id: 'timezone',
-      label: 'Set your household timezone',
-      done: household != null && household.timezone !== HOUSEHOLD_DEFAULT_TIMEZONE,
+      label: `Check your timezone (set to ${household?.timezone.replace(/_/g, ' ')})`,
+      done: household == null || sameClock(household.timezone, deviceTimezone()),
       route: '/more',
     },
     {
@@ -247,6 +245,8 @@ const SEVERITY_STYLES: Record<ReminderCard['severity'], string> = {
 
 const SEVERITY_ORDER: Record<ReminderCard['severity'], number> = { urgent: 0, warning: 1, info: 2 }
 
+const FYI_REMINDER_TYPES = new Set(['weekly_summary', 'upcoming_pto', 'schedule_change', 'pto_balance_low'])
+
 const REMINDER_ROUTES: Record<string, string> = {
   missing_clock_out: '/time',
   unsubmitted_timesheet: '/pay',
@@ -265,10 +265,11 @@ function buildDashboardCards(input: {
   timesheets: Timesheet[]
   leaveRequests: LeaveRequest[]
   paymentRecords: PaymentRecord[]
+  showGrossPay: boolean
 }): DashboardCard[] {
-  const { timesheets, leaveRequests, paymentRecords } = input
+  const { timesheets, leaveRequests, paymentRecords, showGrossPay } = input
 
-  const pendingLeaveCount = leaveRequests.filter((l) => l.status === 'requested').length
+  const pendingLeaveCount = leaveRequests.filter((l) => l.status === 'requested' && !l.archived_at).length
 
   const upcomingPayment = paymentRecords
     .filter((p) => p.status !== 'paid' && p.status !== 'voided')
@@ -287,7 +288,7 @@ function buildDashboardCards(input: {
     {
       id: 'pay',
       title: 'Pay',
-      stat: upcomingPayment ? formatMoney(upcomingPayment.gross_pay_due) : pendingTimesheetCount > 0 ? `${pendingTimesheetCount}` : '—',
+      stat: upcomingPayment ? (showGrossPay ? formatMoney(upcomingPayment.gross_pay_due) : 'Payment') : pendingTimesheetCount > 0 ? `${pendingTimesheetCount}` : '—',
       detail: upcomingPayment ? `due ${formatDay(upcomingPayment.due_date, { weekday: false })}` : pendingTimesheetCount > 0 ? 'timesheets to review' : 'all caught up',
       route: '/pay',
     },
@@ -303,7 +304,7 @@ export function Home() {
   const [dashboardCards, setDashboardCards] = useState<DashboardCard[]>([])
   const [todayStatuses, setTodayStatuses] = useState<TodayStatus[]>([])
   const [weekSummaries, setWeekSummaries] = useState<WeekSummary[]>([])
-  const [entriesToApprove, setEntriesToApprove] = useState(0)
+  const [entriesToApprove, setEntriesToApprove] = useState<{ caregiverId: string; name: string; count: number }[]>([])
   const [setupChecklist, setSetupChecklist] = useState<SetupChecklistItem[]>([])
   const [setupDismissed, setSetupDismissed] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -325,6 +326,7 @@ export function Home() {
       setDashboardCards([])
       setTodayStatuses([])
       setWeekSummaries([])
+      setEntriesToApprove([])
       setSetupChecklist(
         isParentOrCoAdmin
           ? buildSetupChecklist({ caregivers: [], templates: [], leavePolicies: [], reminderSettings: [], household: household ?? null })
@@ -475,9 +477,17 @@ export function Home() {
       // Submitted time waiting on a parent -- the most common thing a parent
       // opens the app to do, and not covered by any reminder type.
       setEntriesToApprove(
-        isParentOrCoAdmin ? allTimeEntries.filter((e) => !e.deleted_at && e.status === 'submitted').length : 0
+        isParentOrCoAdmin
+          ? scopedCaregivers
+              .map((c) => ({
+                caregiverId: c.id,
+                name: c.name,
+                count: allTimeEntries.filter((e) => e.caregiver_id === c.id && !e.deleted_at && e.status === 'submitted').length,
+              }))
+              .filter((c) => c.count > 0)
+          : []
       )
-      setDashboardCards(buildDashboardCards({ timeEntries: allTimeEntries, timesheets: activeTimesheets, leaveRequests: allLeaveRequests, paymentRecords: activePayments }))
+      setDashboardCards(buildDashboardCards({ timeEntries: allTimeEntries, timesheets: activeTimesheets, leaveRequests: allLeaveRequests, paymentRecords: activePayments, showGrossPay: !isNanny || caregiverProfile?.nanny_can_view_gross_pay !== false }))
       const missingClockOutEntryIds = new Set(
         cards.filter((c) => c.type === 'missing_clock_out').map((c) => c.id.replace('missing-clock-out-', ''))
       )
@@ -523,6 +533,12 @@ export function Home() {
   // upcoming PTO) sit below the caregiver rows they summarize.
   const actionReminders = reminders.filter((r) => r.severity !== 'info')
   const infoReminders = reminders.filter((r) => r.severity === 'info')
+  // Summaries and heads-ups aren't to-dos, so they don't stop "all caught up".
+  const caughtUp = entriesToApprove.length === 0 && reminders.every((r) => FYI_REMINDER_TYPES.has(r.type))
+  const openFor = (caregiverId: string, route: string) => {
+    setSelectedCaregiverId(caregiverId)
+    navigate(route)
+  }
   const renderReminder = (r: ReminderCard) => {
     const route = REMINDER_ROUTES[r.type]
     return (
@@ -530,17 +546,13 @@ export function Home() {
         key={r.id}
         role={route ? 'button' : undefined}
         tabIndex={route ? 0 : undefined}
-        onClick={route ? () => navigate(route) : undefined}
+        onClick={route ? () => openFor(r.caregiverId, route) : undefined}
         className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-sm ${SEVERITY_STYLES[r.severity]} ${route ? 'cursor-pointer active:opacity-80' : ''}`}
       >
         <span>{r.message}</span>
         {route && <span className="shrink-0 opacity-50" aria-hidden>›</span>}
       </div>
     )
-  }
-  const openCaregiver = (caregiverId: string) => {
-    if (!isNanny) setSelectedCaregiverId(caregiverId)
-    navigate('/time')
   }
 
   return (
@@ -555,20 +567,22 @@ export function Home() {
       {loading && <p className="text-sm text-gray-400 dark:text-gray-500">Loading…</p>}
 
       {/* What needs doing comes first. */}
-      {!loading && (entriesToApprove > 0 || actionReminders.length > 0) && (
+      {!loading && (entriesToApprove.length > 0 || actionReminders.length > 0) && (
         <section className="space-y-2" aria-label="Needs attention">
-          {entriesToApprove > 0 && (
+          {entriesToApprove.map((c) => (
             <button
+              key={c.caregiverId}
               type="button"
-              onClick={() => navigate('/time')}
+              onClick={() => openFor(c.caregiverId, '/time')}
               className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-sm ${SEVERITY_STYLES.warning}`}
             >
               <span>
-                {entriesToApprove} time {entriesToApprove === 1 ? 'entry' : 'entries'} waiting for your approval
+                {caregivers.length > 1 ? `${c.name}: ` : ''}
+                {c.count} time {c.count === 1 ? 'entry' : 'entries'} waiting for your approval
               </span>
               <span className="shrink-0 opacity-50" aria-hidden>›</span>
             </button>
-          )}
+          ))}
           {actionReminders.map(renderReminder)}
         </section>
       )}
@@ -617,7 +631,7 @@ export function Home() {
                 <button
                   key={t.caregiverId}
                   type="button"
-                  onClick={() => openCaregiver(t.caregiverId)}
+                  onClick={() => openFor(t.caregiverId, '/time')}
                   className="flex w-full items-start gap-3 px-4 py-3 text-left active:bg-gray-50 dark:active:bg-gray-900"
                 >
                   {todayStatuses.length > 1 && (
@@ -680,7 +694,7 @@ export function Home() {
 
       {!loading && infoReminders.length > 0 && <section className="space-y-2">{infoReminders.map(renderReminder)}</section>}
 
-      {!loading && reminders.length === 0 && entriesToApprove === 0 && (
+      {!loading && caughtUp && caregivers.length > 0 && (
         <p className="px-1 text-center text-sm text-gray-400 dark:text-gray-500">✓ You're all caught up.</p>
       )}
     </div>

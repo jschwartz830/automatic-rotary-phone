@@ -6,6 +6,7 @@ import { SelectedCaregiverProvider } from './context/SelectedCaregiverContext'
 import { isSupabaseConfigured } from './lib/supabase'
 import { Layout } from './components/Layout'
 import { Login } from './routes/Login'
+import { ResetPassword } from './routes/ResetPassword'
 import { Onboarding } from './routes/Onboarding'
 import { Home } from './routes/Home'
 import { Schedule } from './routes/Schedule'
@@ -64,13 +65,18 @@ function RequireNoHousehold({ children }: { children: React.ReactNode }) {
 }
 
 function AppRoutes() {
-  const { user, loading: authLoading } = useAuth()
+  const { user, loading: authLoading, recoveringPassword } = useAuth()
+
+  // Hold routing until auth has settled: an emailed link carries its token in
+  // the URL hash, which the catch-all route below would otherwise overwrite.
+  if (authLoading) return <Loading />
+  if (user && recoveringPassword) return <ResetPassword />
 
   return (
     <Routes>
       <Route
         path="/login"
-        element={!authLoading && user ? <Navigate to="/" replace /> : <Login />}
+        element={user ? <Navigate to="/" replace /> : <Login />}
       />
       <Route
         path="/onboarding"
