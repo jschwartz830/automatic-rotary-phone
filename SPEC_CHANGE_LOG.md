@@ -8,6 +8,23 @@ items that need your decision rather than ones already resolved.
 
 ---
 
+## 2026-12-28 — Usability pass 5/6: simpler Home and settings
+
+- **Home** is now "Needs you", "This week", and "Good to know". The PTO and Pay
+  tiles and the weekly summary cards repeated the same facts, so leave left and
+  the next payment moved into each caregiver's "This week" row. Nanny
+  visibility settings still apply. The "Weekly summary" reminder switch is gone
+  with its card; saved settings rows of that type are ignored.
+- **More** is a one-screen menu; each row opens `/more/<section>`.
+- **Caregiver settings** are a menu too (`/caregiver/:id/<section>`). The long
+  pay form is split into Pay rate, Pay schedule, and Guaranteed hours. Each
+  page starts from saved values, so an abandoned edit is never saved later.
+- "Audit log" is now "Change history". Finish setup links open the exact page
+  and no longer list reminder settings.
+- Pages open at the top instead of keeping the last page's scroll position.
+
+---
+
 ## 2026-12-28 — Usability pass 4/5: shorter forms
 
 - **Leave requests** start on a single day, with hours filled in from the

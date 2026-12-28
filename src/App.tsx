@@ -108,8 +108,8 @@ function AppRoutes() {
         <Route path="calendar" element={<Schedule />} />
         <Route path="pay" element={<Pay />} />
         <Route path="pto" element={<PTO />} />
-        <Route path="more" element={<More />} />
-        <Route path="caregiver/:id" element={<CaregiverDetail />} />
+        <Route path="more/:section?" element={<More />} />
+        <Route path="caregiver/:id/:section?" element={<CaregiverDetail />} />
         <Route path="audit-log" element={<AuditLog />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
