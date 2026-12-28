@@ -5,6 +5,7 @@ import { useHousehold } from '../context/HouseholdContext'
 import { supabase } from '../lib/supabase'
 import { logAuditEvent } from '../lib/audit'
 import { errorMessage } from '../lib/errors'
+import { deviceTimezone } from '../lib/dates'
 import { Button, Field, inputClass } from '../components/Card'
 
 type Mode = 'choose' | 'create' | 'join'
@@ -34,7 +35,7 @@ export function Onboarding() {
     try {
       const { data: household, error: householdError } = await supabase
         .from('households')
-        .insert({ name: householdName, created_by: user.id })
+        .insert({ name: householdName, created_by: user.id, timezone: deviceTimezone() })
         .select()
         .single()
       if (householdError) throw householdError

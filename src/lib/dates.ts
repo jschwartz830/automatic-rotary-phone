@@ -70,3 +70,25 @@ export function formatHours(hours: number | null | undefined): string {
 export function formatMoney(amount: number | null | undefined): string {
   return `$${(amount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
+
+export function deviceTimezone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+
+function clockIn(timezone: string, at: Date): string {
+  return at.toLocaleString('en-US', { timeZone: timezone })
+}
+
+// Whether two zones read the same on the clock, now and half a year from now
+// (so Denver and Phoenix, which only agree in winter, count as different).
+export function sameClock(a: string, b: string): boolean {
+  if (a === b) return true
+  const now = new Date()
+  const later = new Date(now.getTime() + 182 * 86_400_000)
+  try {
+    return [now, later].every((at) => clockIn(a, at) === clockIn(b, at))
+  } catch {
+    // An unknown zone name can't be compared; don't raise a false alarm.
+    return true
+  }
+}

@@ -65,6 +65,8 @@ export interface ReminderCard {
   type: string
   severity: 'info' | 'warning' | 'urgent'
   message: string
+  // Whose record this is about, so the card can open the right person.
+  caregiverId: string
 }
 
 export interface LeaveBalanceSummary {
@@ -153,6 +155,7 @@ export function computeReminders(input: {
     }
     if (today.getTime() >= thresholdMs) {
       cards.push({
+        caregiverId: entry.caregiver_id,
         id: `missing-clock-out-${entry.id}`,
         type: 'missing_clock_out',
         severity: 'warning',
@@ -166,6 +169,7 @@ export function computeReminders(input: {
     // the nanny submitting them.
     if (ts.status === 'draft') {
       cards.push({
+        caregiverId: ts.caregiver_id,
         id: `pending-approval-${ts.id}`,
         type: 'pending_timesheet_approval',
         severity: 'info',
@@ -174,6 +178,7 @@ export function computeReminders(input: {
     }
     if (ts.status === 'submitted') {
       cards.push({
+        caregiverId: ts.caregiver_id,
         id: `pending-approval-${ts.id}`,
         type: 'pending_timesheet_approval',
         severity: 'info',
@@ -183,8 +188,10 @@ export function computeReminders(input: {
   }
 
   for (const lr of leaveRequests) {
+    if (lr.archived_at) continue
     if (lr.status === 'requested') {
       cards.push({
+        caregiverId: lr.caregiver_id,
         id: `pto-pending-${lr.id}`,
         type: 'pending_pto_request',
         severity: 'info',
@@ -193,6 +200,7 @@ export function computeReminders(input: {
     }
     if (lr.status === 'approved' && differenceInCalendarDays(parseISO(lr.start_date), today) <= 7 && differenceInCalendarDays(parseISO(lr.start_date), today) >= 0) {
       cards.push({
+        caregiverId: lr.caregiver_id,
         id: `upcoming-pto-${lr.id}`,
         type: 'upcoming_pto',
         severity: 'info',
@@ -206,6 +214,7 @@ export function computeReminders(input: {
     const daysUntilDue = differenceInCalendarDays(parseISO(pr.due_date), today)
     if (daysUntilDue < 0) {
       cards.push({
+        caregiverId: pr.caregiver_id,
         id: `payment-overdue-${pr.id}`,
         type: 'payment_overdue',
         severity: 'urgent',
@@ -217,6 +226,7 @@ export function computeReminders(input: {
     if (!leadDays.includes(daysUntilDue)) continue
     if (daysUntilDue === 0) {
       cards.push({
+        caregiverId: pr.caregiver_id,
         id: `payment-due-today-${pr.id}`,
         type: 'payment_due',
         severity: 'warning',
@@ -224,6 +234,7 @@ export function computeReminders(input: {
       })
     } else if (daysUntilDue === 1) {
       cards.push({
+        caregiverId: pr.caregiver_id,
         id: `payment-due-tomorrow-${pr.id}`,
         type: 'payment_due',
         severity: 'info',
@@ -231,6 +242,7 @@ export function computeReminders(input: {
       })
     } else {
       cards.push({
+        caregiverId: pr.caregiver_id,
         id: `payment-due-soon-${pr.id}-${daysUntilDue}`,
         type: 'payment_due',
         severity: 'info',
@@ -243,6 +255,7 @@ export function computeReminders(input: {
     if (balance.remainingHours == null) continue
     if (balance.remainingHours <= LOW_BALANCE_THRESHOLD_HOURS) {
       cards.push({
+        caregiverId: balance.caregiverId,
         id: `pto-balance-low-${balance.caregiverId}-${balance.leaveType}`,
         type: 'pto_balance_low',
         severity: balance.remainingHours <= 0 ? 'warning' : 'info',
@@ -259,11 +272,21 @@ export function computeReminders(input: {
     if (differenceInCalendarDays(parseISO(ex.date), today) < 0) continue // don't resurface past shifts
     if (differenceInCalendarDays(today, parseISO(ex.created_at.slice(0, 10))) > SCHEDULE_CHANGE_LOOKBACK_DAYS) continue
     cards.push({
-      id: `schedule-change-${ex.id}`,
+      caregiverId: ex.caregiver_id,
+        id: `schedule-change-${ex.id}`,
       type: 'schedule_change',
       severity: 'info',
       message: `Schedule changed for ${formatDate(ex.date)}: ${ex.exception_type.replace(/_/g, ' ')}.`,
     })
+  }
+
+  // With more than one caregiver, "Payment is overdue" alone doesn't say whose.
+  if (caregivers && caregivers.length > 1) {
+    const nameById = new Map(caregivers.map((c) => [c.id, c.name]))
+    for (const card of cards) {
+      const name = nameById.get(card.caregiverId)
+      if (name) card.message = `${name}: ${card.message}`
+    }
   }
 
   const visibleCards = viewerIsNanny ? cards.filter((c) => !PARENT_ONLY_REMINDER_TYPES.has(c.type)) : cards
@@ -334,7 +357,8 @@ export function buildWeeklySummaryCards(input: {
     if (sickBalance?.remainingHours != null && showPtoBalance) parts.push(`${sickBalance.remainingHours.toFixed(1)} sick hrs left`)
 
     return {
-      id: `weekly-summary-${cg.id}-${weekStartStr}`,
+      caregiverId: cg.id,
+        id: `weekly-summary-${cg.id}-${weekStartStr}`,
       type: 'weekly_summary',
       severity: 'info',
       message: `${cg.name}: ${parts.join(' · ')}.`,

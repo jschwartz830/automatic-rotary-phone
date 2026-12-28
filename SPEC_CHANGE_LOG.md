@@ -8,6 +8,30 @@ items that need your decision rather than ones already resolved.
 
 ---
 
+## 2026-12-28 — Usability pass 1/5: fixes for broken or misleading screens
+
+- **Home respects hidden gross pay.** The nanny's Pay tile showed the amount
+  even with `nanny_can_view_gross_pay` off. It now shows the due date only.
+  As with the Pay tab, this is a display rule; the row itself is still
+  readable by the nanny under RLS.
+- **Nannies get the More tab** (sign out, profile, theme, clock format).
+- **Forgot password.** Login can email a reset link; opening it shows a
+  "choose a new password" screen before the app. The link returns to the same
+  URL as sign-up confirmation, which must be in Supabase's allowed redirect
+  URLs.
+- **Home alerts name the caregiver** when there's more than one, and open
+  that caregiver's records.
+- **Approving from a detail sheet saves edits on screen first** (time and
+  leave), then closes the sheet.
+- **Leave needs hours** to be submitted or approved; without them nothing was
+  deducted from the balance.
+- **Setup and "caught up" states.** Archived leave no longer counts as
+  pending. New households take the device's timezone, and the checklist only
+  asks about it when the household and device clocks differ. "You're all
+  caught up" ignores summaries and heads-ups.
+
+---
+
 ## 2026-10-14 — Pay: generate and approve are separate; hours editable after generating
 
 - **Generate creates a draft.** "Generate draft" calculates the period and

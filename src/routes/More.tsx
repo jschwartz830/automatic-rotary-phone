@@ -7,6 +7,7 @@ import { useSelectedCaregiver } from '../context/SelectedCaregiverContext'
 import { supabase } from '../lib/supabase'
 import { logAuditEvent } from '../lib/audit'
 import { errorMessage } from '../lib/errors'
+import { deviceTimezone } from '../lib/dates'
 import { Card, Button, Field, inputClass } from '../components/Card'
 import { CaregiverOrderList } from '../components/CaregiverOrderList'
 import { APP_VERSION, APP_VERSION_TITLE, forceRefreshApp } from '../lib/version'
@@ -479,7 +480,7 @@ export function More() {
             </Field>
             <Field label="Timezone">
               <select className={inputClass} value={timezone} onChange={(e) => setTimezone(e.target.value)}>
-                {COMMON_TIMEZONES.map((tz) => (
+                {[...new Set([...COMMON_TIMEZONES, deviceTimezone(), household?.timezone ?? timezone])].map((tz) => (
                   <option key={tz} value={tz}>
                     {tz.replace(/_/g, ' ')}
                   </option>
