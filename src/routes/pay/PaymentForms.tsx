@@ -57,6 +57,7 @@ export function MarkPaidForm({ payment, onClose, onSaved }: PaymentFormProps) {
         <Field label="Amount paid ($)">
           <input
             type="number"
+            inputMode="decimal"
             step="0.01"
             min="0.01"
             className={inputClass}
@@ -244,6 +245,7 @@ export function CorrectPaymentForm({ payment, onClose, onSaved }: PaymentFormPro
         <Field label="Corrected amount ($)">
           <input
             type="number"
+            inputMode="decimal"
             step="0.01"
             min="0"
             className={inputClass}

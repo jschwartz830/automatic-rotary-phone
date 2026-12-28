@@ -561,14 +561,14 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
                   </p>
                   <div className="flex items-center gap-3">
                     <button
-                      className="text-xs text-red-600 underline disabled:opacity-50 dark:text-red-400"
+                      className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-red-600 disabled:opacity-50 dark:text-red-400"
                       disabled={removingCaregiver}
                       onClick={handleRemoveCaregiver}
                     >
                       {removingCaregiver ? 'Removing…' : 'Yes, remove permanently'}
                     </button>
                     <button
-                      className="text-xs text-gray-500 underline dark:text-gray-400"
+                      className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-gray-500 dark:text-gray-400"
                       disabled={removingCaregiver}
                       onClick={() => setConfirmRemoveCaregiver(false)}
                     >
@@ -578,7 +578,7 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
                 </div>
               ) : (
                 <button
-                  className="text-xs text-red-500 underline dark:text-red-400"
+                  className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-red-500 dark:text-red-400"
                   onClick={() => setConfirmRemoveCaregiver(true)}
                 >
                   Remove caregiver
@@ -623,6 +623,7 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
                 <Field label="Hourly rate">
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="0.01"
                     min="0"
                     className={inputClass}
@@ -635,6 +636,7 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
                     <Field label="OT after (hrs/wk)">
                       <input
                         type="number"
+                        inputMode="decimal"
                         className={inputClass}
                         value={overtimeThreshold}
                         onChange={(e) => setOvertimeThreshold(e.target.value)}
@@ -645,6 +647,7 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
                     <Field label="OT multiplier">
                       <input
                         type="number"
+                        inputMode="decimal"
                         step="0.1"
                         className={inputClass}
                         value={overtimeMultiplier}
@@ -671,7 +674,7 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
             )}
             {section === 'guarantee' && (
               <>
-                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
                   <input
                     type="checkbox"
                     checked={guaranteedEnabled}
@@ -696,6 +699,7 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
                       <Field label={guaranteedBasis === 'fixed_weekly' ? 'Guaranteed hours per week' : 'Guaranteed hours per pay period'}>
                         <input
                           type="number"
+                          inputMode="decimal"
                           step="0.25"
                           className={inputClass}
                           value={guaranteedHours}
@@ -712,7 +716,7 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
                       <p className="text-xs font-medium text-gray-600 dark:text-gray-300">
                         What counts toward meeting the guarantee
                       </p>
-                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                      <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
                         <input
                           type="checkbox"
                           checked={familyCancellationCounts}
@@ -720,19 +724,19 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
                         />
                         Family cancellations count toward guarantee
                       </label>
-                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                      <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
                         <input type="checkbox" checked={ptoCounts} onChange={(e) => setPtoCounts(e.target.checked)} />
                         PTO counts toward guarantee
                       </label>
-                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                      <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
                         <input type="checkbox" checked={sickCounts} onChange={(e) => setSickCounts(e.target.checked)} />
                         Sick time counts toward guarantee
                       </label>
-                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                      <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
                         <input type="checkbox" checked={holidayCounts} onChange={(e) => setHolidayCounts(e.target.checked)} />
                         Holidays count toward guarantee
                       </label>
-                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                      <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
                         <input
                           type="checkbox"
                           checked={unpaidReducesGuarantee}
@@ -829,6 +833,7 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
                   <Field label="Days after period end">
                     <input
                       type="number"
+                      inputMode="numeric"
                       min="0"
                       className={inputClass}
                       value={paydayDaysAfterPeriodEnd}
@@ -839,7 +844,7 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
                 <Field label="Remind me about payday">
                   <div className="flex flex-wrap gap-3">
                     {REMINDER_OPTIONS.map((opt) => (
-                      <label key={opt.value} className="flex items-center gap-1.5 text-sm text-gray-700 dark:text-gray-300">
+                      <label key={opt.value} className="flex min-h-11 items-center gap-1.5 text-sm text-gray-700 dark:text-gray-300">
                         <input
                           type="checkbox"
                           checked={reminderDays.includes(opt.value)}
@@ -875,7 +880,7 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
           </p>
           <div className="space-y-2">
             {NANNY_VISIBILITY_FLAGS.map((flag) => (
-              <label key={flag.key} className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+              <label key={flag.key} className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
                 <input
                   type="checkbox"
                   checked={(caregiver[flag.key] as boolean) !== false}
@@ -898,6 +903,7 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
                 <div className="flex items-center gap-2">
                   <input
                     type="number"
+                    inputMode="numeric"
                     min="0"
                     step="1"
                     className={`${inputClass} flex-1`}
@@ -907,7 +913,7 @@ function CaregiverPage({ id, section }: { id: string; section: string | null }) 
                   />
                   <button
                     type="button"
-                    className="text-xs text-blue-600 underline disabled:opacity-50 dark:text-blue-400"
+                    className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-blue-600 disabled:opacity-50 dark:text-blue-400"
                     disabled={savingPolicy === type}
                     onClick={() => saveAllowance(type)}
                   >

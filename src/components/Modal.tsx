@@ -25,7 +25,7 @@ export function Modal({
           <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">{title}</h2>
           <button
             type="button"
-            className="-mr-1 rounded-full p-1.5 text-gray-400 active:bg-gray-100 dark:text-gray-500 dark:active:bg-gray-700"
+            className="-my-2 -mr-2 h-11 w-11 shrink-0 rounded-full text-gray-400 active:bg-gray-100 dark:text-gray-500 dark:active:bg-gray-700"
             onClick={onClose}
             aria-label="Close"
           >

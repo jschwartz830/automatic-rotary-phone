@@ -13,6 +13,7 @@ import { useScheduledHours } from '../lib/useScheduledHours'
 import { useLeavePolicies } from '../lib/useLeavePolicies'
 import { computeLeaveBalance, computeLeaveBalanceFromLedger, formatLeaveType, type LeaveBalancePolicy } from '../lib/leave'
 import { downloadCsv } from '../lib/csv'
+import { Skeleton } from '../components/Skeleton'
 import { Card, Button, Field, inputClass, dateInputClass } from '../components/Card'
 import { applyUsedLedger, reviewLeave, setLeaveArchived, zeroOutLedgerForRequest } from '../lib/recordActions'
 import { CaregiverSelect } from '../components/CaregiverSelect'
@@ -31,7 +32,7 @@ export function PTO() {
   const { showToast, dataVersion } = useToast()
   const { household, isNanny, isParentOrCoAdmin, coadminAllowed, caregiverProfile } = useHousehold()
   const canExport = isParentOrCoAdmin && coadminAllowed('export_records')
-  const { caregivers, selectedCaregiverId: caregiverId } = useSelectedCaregiver()
+  const { caregivers, caregiversLoading, selectedCaregiverId: caregiverId } = useSelectedCaregiver()
   const actor = household && user ? { householdId: household.id, userId: user.id } : null
   const [requests, setRequests] = useState<LeaveRequest[]>([])
   const [ledgerEntries, setLedgerEntries] = useState<LeaveLedgerEntry[]>([])
@@ -43,6 +44,7 @@ export function PTO() {
   const [note, setNote] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [loadedFor, setLoadedFor] = useState<string | null>(null)
   const [multiDay, setMultiDay] = useState(false)
   // Hours follow the schedule until someone types their own.
   const [hoursEdited, setHoursEdited] = useState(false)
@@ -97,6 +99,8 @@ export function PTO() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, setSearchParams, requests])
 
+  const wantedCaregiverId = useRef(caregiverId)
+  const listsLoading = caregiverId ? loadedFor !== caregiverId : caregiversLoading
   async function loadRequests(forCaregiverId: string) {
     const [requestsRes, ledgerRes] = await Promise.all([
       supabase
@@ -110,7 +114,10 @@ export function PTO() {
         .eq('caregiver_id', forCaregiverId)
         .order('event_date', { ascending: true }),
     ])
+    // Someone switched caregivers before this finished.
+    if (forCaregiverId !== wantedCaregiverId.current) return
     setRequests((requestsRes.data ?? []) as LeaveRequest[])
+    setLoadedFor(forCaregiverId)
     setLedgerEntries((ledgerRes.data ?? []) as LeaveLedgerEntry[])
   }
 
@@ -122,6 +129,7 @@ export function PTO() {
   // load, so a Calendar deep link (?date=) can open the form.
   const previousCaregiverId = useRef(caregiverId)
   useEffect(() => {
+    wantedCaregiverId.current = caregiverId
     if (caregiverId) loadRequests(caregiverId)
     if (previousCaregiverId.current && previousCaregiverId.current !== caregiverId) {
       setShowForm(false)
@@ -422,13 +430,13 @@ export function PTO() {
           <button
             type="button"
             onClick={() => navigate('/time')}
-            className="flex-1 rounded-lg px-3 py-2 text-sm font-medium text-gray-500 dark:text-gray-400"
+            className="min-h-11 flex-1 rounded-lg px-3 py-2 text-sm font-medium text-gray-500 dark:text-gray-400"
           >
             Time
           </button>
           <button
             type="button"
-            className="flex-1 rounded-lg bg-white px-3 py-2 text-sm font-medium text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100"
+            className="min-h-11 flex-1 rounded-lg bg-white px-3 py-2 text-sm font-medium text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100"
           >
             PTO
           </button>
@@ -437,14 +445,14 @@ export function PTO() {
 
       {isParentOrCoAdmin && <CaregiverSelect />}
 
-      {caregiverId && (
+      {caregiverId && !listsLoading && (
         <Card
           title="Balances"
           action={
             canExport &&
             ledgerEntries.length > 0 && (
-              <button className="text-xs text-blue-600 underline dark:text-blue-400" onClick={exportLedger}>
-                Export ledger CSV
+              <button className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-blue-600 dark:text-blue-400" onClick={exportLedger}>
+                Export history
               </button>
             )
           }
@@ -493,10 +501,10 @@ export function PTO() {
       )}
 
       {isParentOrCoAdmin && caregiverId && (
-        <Card title="Ledger" action={<button className="text-xs text-blue-600 underline dark:text-blue-400" onClick={() => setShowLedger((s) => !s)}>{showLedger ? 'Hide' : 'Show'}</button>}>
+        <Card title="PTO history" action={<button className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-blue-600 dark:text-blue-400" onClick={() => setShowLedger((s) => !s)}>{showLedger ? 'Hide' : 'Show'}</button>}>
           {showLedger &&
             (ledgerEntries.length === 0 ? (
-              <p className="text-sm text-gray-500 dark:text-gray-400">No ledger entries yet.</p>
+              <p className="text-sm text-gray-500 dark:text-gray-400">Nothing here yet.</p>
             ) : (
               <div className="space-y-2">
                 {[...ledgerEntries].reverse().map((entry) => {
@@ -507,7 +515,7 @@ export function PTO() {
                         <p className="font-medium text-gray-900 dark:text-gray-100">
                           {formatDay(entry.event_date, { weekday: false })} · {policy ? formatLeaveType(policy.leave_type) : '—'} · {entry.event_type.replace(/_/g, ' ')}
                         </p>
-                        {entry.notes && <p className="text-gray-400 dark:text-gray-500">{entry.notes}</p>}
+                        {entry.notes && <p className="text-gray-500 dark:text-gray-400">{entry.notes}</p>}
                       </div>
                       <div className="shrink-0 text-right text-gray-500 dark:text-gray-400">
                         <p className={entry.hours_delta < 0 ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}>
@@ -594,7 +602,7 @@ export function PTO() {
               <input className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} />
             </Field>
             {isParentOrCoAdmin && (
-              <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+              <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
                 <input
                   type="checkbox"
                   checked={isRetroactive}
@@ -614,13 +622,14 @@ export function PTO() {
       {error && !showForm && !detailId && <p className="px-1 text-sm text-red-600 dark:text-red-400">{error}</p>}
 
       {requests.some((r) => r.archived_at) && (
-        <label className="flex items-center justify-end gap-2 text-xs text-gray-500 dark:text-gray-400">
+        <label className="flex min-h-11 items-center justify-end gap-2 text-xs text-gray-500 dark:text-gray-400">
           <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
           Show archived
         </label>
       )}
 
       {(() => {
+        if (listsLoading) return <Skeleton />
         const visibleRequests = requests.filter((r) => showArchived || !r.archived_at)
         if (visibleRequests.length === 0) {
           return (
@@ -631,7 +640,7 @@ export function PTO() {
         }
         return (
           <div className="space-y-2">
-            <p className="px-1 text-[11px] text-gray-400 dark:text-gray-500">
+            <p className="px-1 text-xs text-gray-500 dark:text-gray-400">
               Tap an entry for details. Swipe left to archive
               {isParentOrCoAdmin ? ', swipe right to approve' : ''}.
             </p>
@@ -675,24 +684,24 @@ export function PTO() {
                         {formatDayRange(r.start_date, r.end_date)} · {r.hours_requested != null ? `${r.hours_requested}h` : '—'}
                       </p>
                       {r.nanny_note && (
-                        <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                        <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
                           {isNanny ? '' : 'Nanny: '}
                           {r.nanny_note}
                         </p>
                       )}
                       {r.parent_note && (
-                        <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                        <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
                           {isNanny ? 'Parent: ' : ''}
                           {r.parent_note}
                         </p>
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      {r.archived_at && <span className="text-[11px] text-gray-400 dark:text-gray-500">Archived</span>}
+                      {r.archived_at && <span className="text-xs text-gray-500 dark:text-gray-400">Archived</span>}
                       <StatusChip status={r.status} />
                       {isParentOrCoAdmin && r.status === 'requested' && !r.archived_at && (
                         <button
-                          className="text-xs text-green-600 underline dark:text-green-400"
+                          className="min-h-11 rounded-xl bg-green-50 px-3 text-sm font-semibold text-green-700 active:bg-green-100 disabled:opacity-50 dark:bg-green-500/15 dark:text-green-300"
                           onClick={(e) => {
                             e.stopPropagation()
                             reviewRequest(r, 'approved')
@@ -716,7 +725,7 @@ export function PTO() {
             <div className="flex items-center gap-2">
               <StatusChip status={detailRequest.status} />
               {detailRequest.archived_at && (
-                <span className="text-[11px] text-gray-400 dark:text-gray-500">
+                <span className="text-xs text-gray-500 dark:text-gray-400">
                   Archived {detailRequest.archived_at.slice(0, 10)}
                 </span>
               )}
@@ -761,6 +770,7 @@ export function PTO() {
                 <Field label="Hours">
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="0.25"
                     min="0.25"
                     required

@@ -126,7 +126,7 @@ export function GenerateTimesheet({
       }
       await doGenerate(timeEntries)
     } catch (err) {
-      setError(timesheetErrorMessage(err, 'Could not generate timesheet.'))
+      setError(timesheetErrorMessage(err, 'Could not create timesheet.'))
     } finally {
       setSubmitting(false)
     }
@@ -146,14 +146,14 @@ export function GenerateTimesheet({
         .lte('date', periodEnd)
       await doGenerate((entries ?? []) as TimeEntry[])
     } catch (err) {
-      setError(timesheetErrorMessage(err, 'Could not generate timesheet.'))
+      setError(timesheetErrorMessage(err, 'Could not create timesheet.'))
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <Modal title="Generate timesheet" onClose={onClose}>
+    <Modal title="Create timesheet" onClose={onClose}>
       {!caregiver.default_hourly_rate && (
         // QUESTIONS_AND_CLARIFICATIONS.md item 33: Finish Setup treats a
         // caregiver profile as complete once the row exists, even with no
@@ -171,7 +171,7 @@ export function GenerateTimesheet({
           >
             Set a rate in their pay settings
           </button>{' '}
-          before generating.
+          first.
         </p>
       )}
       {caregiver.pay_frequency !== 'weekly' && (
@@ -214,6 +214,7 @@ export function GenerateTimesheet({
             <Field label="Reimbursements ($, optional)">
               <input
                 type="number"
+                inputMode="decimal"
                 step="0.01"
                 className={inputClass}
                 value={reimbursements}
@@ -235,12 +236,12 @@ export function GenerateTimesheet({
         </div>
         {caregiver.family_cancellation_counts_toward_guarantee && (
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            Family cancellation and weather/emergency hours are pulled automatically from approved schedule
-            exceptions for this period. Add them from the{' '}
+            Family cancellation and weather/emergency hours are pulled automatically from approved one-day
+            changes in this period. Add them from the{' '}
             <button type="button" className="text-blue-600 underline dark:text-blue-400" onClick={() => navigate('/calendar')}>
               Calendar
             </button>{' '}
-            before generating if any happened.
+            first if any happened.
           </p>
         )}
         {pendingUnapproved.length > 0 && (
@@ -261,7 +262,7 @@ export function GenerateTimesheet({
                 Review entries
               </Button>
               <Button type="button" className="flex-1" onClick={handleGenerateAnyway} disabled={submitting}>
-                {submitting ? 'Generating…' : 'Generate anyway'}
+                {submitting ? 'Creating…' : 'Create anyway'}
               </Button>
             </div>
           </div>
@@ -286,9 +287,9 @@ export function GenerateTimesheet({
         )}
         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
         <Button type="submit" className="w-full" disabled={submitting}>
-          {submitting ? 'Calculating…' : 'Generate draft'}
+          {submitting ? 'Creating…' : 'Create timesheet'}
         </Button>
-        <p className="text-center text-[11px] text-gray-400 dark:text-gray-500">
+        <p className="text-center text-xs text-gray-500 dark:text-gray-400">
           You can review and edit hours before approving. Approving creates the payment.
         </p>
       </form>

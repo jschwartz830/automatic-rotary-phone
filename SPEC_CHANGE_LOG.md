@@ -8,6 +8,25 @@ items that need your decision rather than ones already resolved.
 
 ---
 
+## 2026-12-28 — Usability pass 6/6: tap targets, loading, icons, wording
+
+- **Tap targets** are at least 44px tall on every main and settings page,
+  including the small underlined links ("Approve", "Mark paid", "Export"),
+  which are now buttons. Checkboxes are bigger, and light gray hint text is
+  darker and no smaller than 12px.
+- **Loading** shows placeholder cards instead of "Loading…", and lists no
+  longer say "No entries yet" or "Off" before their data arrives. Switching
+  caregivers or weeks quickly can't leave the earlier one's records on screen.
+- **Number keypads** open for hours, money, and minutes. Manual adjustments
+  keep the full keyboard, because phone number pads have no minus sign.
+- **Icons**: the tab bar and Calendar's day actions use one set of line icons
+  (`components/Icon.tsx`) instead of emoji.
+- **Swipe rows** no longer show red or green at their corners.
+- **Wording**: "Ledger" is "PTO history", "Generate timesheet/draft" is "Create
+  timesheet", "Rejected" shows as "Declined". Stored values are unchanged.
+
+---
+
 ## 2026-12-28 — Usability pass 5/6: simpler Home and settings
 
 - **Home** is now "Needs you", "This week", and "Good to know". The PTO and Pay

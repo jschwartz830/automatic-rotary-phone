@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useHousehold } from '../context/HouseholdContext'
@@ -12,6 +12,7 @@ import { exportDailyDetail } from '../lib/payExportActions'
 import { archiveTimesheet, restoreTimesheet, setPaymentArchived, type Actor, type Undo } from '../lib/recordActions'
 import { formatPaymentMethod, paymentDisplayStatus } from '../lib/payPeriod'
 import { computeDueDate, computePeriodTotals, paymentFieldsFromTimesheet, timesheetHourFields } from '../lib/payTotals'
+import { Skeleton } from '../components/Skeleton'
 import { Card, Button } from '../components/Card'
 import { CaregiverSelect } from '../components/CaregiverSelect'
 import { StatusChip } from '../components/StatusChip'
@@ -36,7 +37,7 @@ export function Pay() {
   const { showToast, dataVersion } = useToast()
   const { household, isNanny, isParentOrCoAdmin, coadminAllowed, caregiverProfile } = useHousehold()
   const canExport = isParentOrCoAdmin && coadminAllowed('export_records')
-  const { caregivers, selectedCaregiverId: caregiverId } = useSelectedCaregiver()
+  const { caregivers, caregiversLoading, selectedCaregiverId: caregiverId } = useSelectedCaregiver()
   const [searchParams, setSearchParams] = useSearchParams()
   // Whose records are on screen; the timesheet forms work out dates from them.
   const [loadedFor, setLoadedFor] = useState<string | null>(null)
@@ -105,6 +106,7 @@ export function Pay() {
   )
 
 
+  const wantedCaregiverId = useRef(caregiverId)
   async function loadData(forCaregiverId: string) {
     const [tsRes, payRes] = await Promise.all([
       supabase
@@ -118,16 +120,21 @@ export function Pay() {
         .eq('caregiver_id', forCaregiverId)
         .order('due_date', { ascending: false }),
     ])
+    // Someone switched caregivers before this finished.
+    if (forCaregiverId !== wantedCaregiverId.current) return
     setTimesheets((tsRes.data ?? []) as Timesheet[])
     setPayments((payRes.data ?? []) as PaymentRecord[])
     setLoadedFor(forCaregiverId)
   }
+
+  const listsLoading = caregiverId ? loadedFor !== caregiverId : caregiversLoading
 
   async function reload() {
     if (caregiverId) await loadData(caregiverId)
   }
 
   useEffect(() => {
+    wantedCaregiverId.current = caregiverId
     if (caregiverId) loadData(caregiverId)
   }, [caregiverId, dataVersion])
 
@@ -411,15 +418,15 @@ export function Pay() {
             </p>
             {isNanny ? (
               p.nanny_visible_note && (
-                <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">{p.nanny_visible_note}</p>
+                <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{p.nanny_visible_note}</p>
               )
             ) : (
               <>
                 {p.parent_note && (
-                  <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">{p.parent_note}</p>
+                  <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{p.parent_note}</p>
                 )}
                 {p.nanny_visible_note && (
-                  <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                  <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
                     Nanny sees: {p.nanny_visible_note}
                   </p>
                 )}
@@ -430,7 +437,7 @@ export function Pay() {
             <StatusChip status={paymentDisplayStatus(p.status, p.due_date)} />
             {canMarkPaid(p) && (
               <button
-                className="text-xs text-green-600 underline dark:text-green-400"
+                className="min-h-11 rounded-xl bg-green-50 px-3 text-sm font-semibold text-green-700 active:bg-green-100 disabled:opacity-50 dark:bg-green-500/15 dark:text-green-300"
                 onClick={(e) => {
                   e.stopPropagation()
                   openMarkPaid(p)
@@ -524,7 +531,7 @@ export function Pay() {
         />
       )}
 
-      {nextPayment && (
+      {!listsLoading && nextPayment && (
         <div className="rounded-2xl bg-gray-900 p-4 text-white dark:bg-gray-100 dark:text-gray-900">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -541,7 +548,7 @@ export function Pay() {
             {canMarkPaid(nextPayment) && (
               <button
                 type="button"
-                className="shrink-0 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-gray-900 active:bg-gray-200 dark:bg-gray-900 dark:text-gray-100"
+                className="min-h-11 shrink-0 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-gray-900 active:bg-gray-200 dark:bg-gray-900 dark:text-gray-100"
                 onClick={() => openMarkPaid(nextPayment)}
               >
                 Mark paid
@@ -551,8 +558,11 @@ export function Pay() {
         </div>
       )}
 
+      {listsLoading && <Skeleton />}
+
+      {!listsLoading && (<>
       <Card title="Payments" action={canExport && activePayments.length > 0 && (
-        <button className="text-xs text-blue-600 underline dark:text-blue-400" onClick={() => exportDaily('payments')} disabled={detailExporting !== null}>
+        <button className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-blue-600 dark:text-blue-400" onClick={() => exportDaily('payments')} disabled={detailExporting !== null}>
           {detailExporting === 'payments' ? 'Exporting…' : 'Export daily CSV'}
         </button>
       )}>
@@ -561,7 +571,7 @@ export function Pay() {
         ) : (
           <div className="-mx-4 space-y-4">
             {isParentOrCoAdmin && (
-              <p className="px-4 text-[11px] text-gray-400 dark:text-gray-500">
+              <p className="px-4 text-xs text-gray-500 dark:text-gray-400">
                 Tap for details. Swipe left to archive, swipe right to mark paid.
               </p>
             )}
@@ -588,7 +598,7 @@ export function Pay() {
       </Card>
 
       <Card title="Timesheets" action={canExport && activeTimesheets.length > 0 && (
-        <button className="text-xs text-blue-600 underline dark:text-blue-400" onClick={() => exportDaily('timesheets')} disabled={detailExporting !== null}>
+        <button className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-blue-600 dark:text-blue-400" onClick={() => exportDaily('timesheets')} disabled={detailExporting !== null}>
           {detailExporting === 'timesheets' ? 'Exporting…' : 'Export daily CSV'}
         </button>
       )}>
@@ -597,7 +607,7 @@ export function Pay() {
         ) : (
           <div className="-mx-4">
             {isParentOrCoAdmin && (
-              <p className="px-4 pb-2 text-[11px] text-gray-400 dark:text-gray-500">
+              <p className="px-4 pb-2 text-xs text-gray-500 dark:text-gray-400">
                 Tap for details. Swipe left to archive, swipe right to approve.
               </p>
             )}
@@ -640,7 +650,7 @@ export function Pay() {
                     <StatusChip status={t.status} />
                     {canApproveTimesheet(t) && (
                       <button
-                        className="text-xs text-green-600 underline disabled:opacity-50 dark:text-green-400"
+                        className="min-h-11 rounded-xl bg-green-50 px-3 text-sm font-semibold text-green-700 active:bg-green-100 disabled:opacity-50 dark:bg-green-500/15 dark:text-green-300"
                         disabled={approvingTimesheetId === t.id}
                         onClick={(e) => {
                           e.stopPropagation()
@@ -662,11 +672,11 @@ export function Pay() {
         <Card>
           <button
             type="button"
-            className="flex w-full items-center justify-between text-sm font-medium text-gray-700 dark:text-gray-300"
+            className="flex min-h-11 w-full items-center justify-between text-sm font-medium text-gray-700 dark:text-gray-300"
             onClick={() => setShowArchive((s) => !s)}
           >
             <span>Archived timesheets ({trashedTimesheets.length})</span>
-            <span className="text-gray-400 dark:text-gray-500">{showArchive ? '▲' : '▼'}</span>
+            <span className="text-gray-500 dark:text-gray-400">{showArchive ? '▲' : '▼'}</span>
           </button>
           {showArchive && (
             <div className="-mx-4 mt-3 border-t border-gray-100 pt-3 dark:border-gray-700">
@@ -689,7 +699,7 @@ export function Pay() {
                       </p>
                     </div>
                     <button
-                      className="shrink-0 text-xs text-blue-600 underline dark:text-blue-400"
+                      className="shrink-0 inline-flex min-h-11 items-center px-1 text-sm font-medium text-blue-600 dark:text-blue-400"
                       onClick={(e) => {
                         e.stopPropagation()
                         restoreTimesheetRow(t)
@@ -709,11 +719,11 @@ export function Pay() {
         <Card>
           <button
             type="button"
-            className="flex w-full items-center justify-between text-sm font-medium text-gray-700 dark:text-gray-300"
+            className="flex min-h-11 w-full items-center justify-between text-sm font-medium text-gray-700 dark:text-gray-300"
             onClick={() => setShowPaymentArchive((s) => !s)}
           >
             <span>Archived payments ({trashedPayments.length})</span>
-            <span className="text-gray-400 dark:text-gray-500">{showPaymentArchive ? '▲' : '▼'}</span>
+            <span className="text-gray-500 dark:text-gray-400">{showPaymentArchive ? '▲' : '▼'}</span>
           </button>
           {showPaymentArchive && (
             <div className="-mx-4 mt-3 border-t border-gray-100 pt-3 dark:border-gray-700">
@@ -741,7 +751,7 @@ export function Pay() {
                     </div>
                     {coadminAllowed('mark_payment_made') && (
                       <button
-                        className="shrink-0 text-xs text-blue-600 underline dark:text-blue-400"
+                        className="shrink-0 inline-flex min-h-11 items-center px-1 text-sm font-medium text-blue-600 dark:text-blue-400"
                         onClick={(e) => {
                           e.stopPropagation()
                           archivePaymentRow(p, false)
@@ -757,6 +767,8 @@ export function Pay() {
           )}
         </Card>
       )}
+
+      </>)}
 
       {activeCaregiver && isParentOrCoAdmin && (canExport || coadminAllowed('approve_timesheet')) && (
         <ReportsSection
@@ -787,7 +799,7 @@ export function Pay() {
               <div className="flex shrink-0 flex-col items-end gap-1">
                 <StatusChip status={detailTimesheet.status} />
                 {detailTimesheet.deleted_at && (
-                  <span className="text-[11px] text-gray-400 dark:text-gray-500">
+                  <span className="text-xs text-gray-500 dark:text-gray-400">
                     Archived {detailTimesheet.deleted_at.slice(0, 10)}
                   </span>
                 )}
@@ -871,7 +883,7 @@ export function Pay() {
               <div className="flex shrink-0 flex-col items-end gap-1">
                 <StatusChip status={paymentDisplayStatus(detailPayment.status, detailPayment.due_date)} />
                 {detailPayment.deleted_at && (
-                  <span className="text-[11px] text-gray-400 dark:text-gray-500">
+                  <span className="text-xs text-gray-500 dark:text-gray-400">
                     Archived {detailPayment.deleted_at.slice(0, 10)}
                   </span>
                 )}

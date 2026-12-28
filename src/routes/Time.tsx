@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useHousehold } from '../context/HouseholdContext'
@@ -16,6 +16,7 @@ import { approveTimeEntries, logShiftsAsScheduled, setTimeEntriesArchived } from
 import { computeReminders } from '../lib/reminders'
 import { validateTimeEntry, type ActingRole } from '../lib/timeValidation'
 import { formatDateTime, formatEntryTimeRange, formatTimeCompact } from '../lib/time'
+import { Skeleton } from '../components/Skeleton'
 import { Card, Button, Field, inputClass, dateInputClass, timeInputClass } from '../components/Card'
 import { ClockCard } from '../components/ClockCard'
 import { CaregiverSelect } from '../components/CaregiverSelect'
@@ -60,13 +61,14 @@ export function Time() {
   const { showToast, dataVersion } = useToast()
   const { timeFormat } = usePreferences()
   const { household, isNanny, isParentOrCoAdmin, caregiverProfile } = useHousehold()
-  const { caregivers, selectedCaregiverId: caregiverId } = useSelectedCaregiver()
+  const { caregivers, caregiversLoading, selectedCaregiverId: caregiverId } = useSelectedCaregiver()
   const actor = household && user ? { householdId: household.id, userId: user.id } : null
   const [entries, setEntries] = useState<TimeEntry[]>([])
   const [paidPeriods, setPaidPeriods] = useState<{ start: string; end: string }[]>([])
   const [templates, setTemplates] = useState<ScheduleTemplate[]>([])
   const [shiftsByTemplate, setShiftsByTemplate] = useState<Record<string, ScheduleShift[]>>({})
   const [reminderSettings, setReminderSettings] = useState<ReminderSetting[]>([])
+  const [loadedFor, setLoadedFor] = useState<string | null>(null)
   const [showForm, setShowForm] = useState(false)
   const todayStr = todayIso()
   const recentWindowStart = toIsoDate(subDays(new Date(), RECENT_WINDOW_DAYS - 1))
@@ -165,13 +167,18 @@ export function Time() {
     setSearchParams({}, { replace: true })
   }, [searchParams, setSearchParams])
 
+  const wantedCaregiverId = useRef(caregiverId)
+  const listLoading = caregiverId ? loadedFor !== caregiverId : caregiversLoading
   async function loadEntries(forCaregiverId: string) {
     const { data } = await supabase
       .from('time_entries')
       .select('*')
       .eq('caregiver_id', forCaregiverId)
       .order('date', { ascending: false })
+    // Someone switched caregivers before this finished.
+    if (forCaregiverId !== wantedCaregiverId.current) return
     setEntries((data ?? []) as TimeEntry[])
+    setLoadedFor(forCaregiverId)
   }
 
   async function reloadEntries() {
@@ -218,6 +225,7 @@ export function Time() {
   }
 
   useEffect(() => {
+    wantedCaregiverId.current = caregiverId
     if (caregiverId) {
       loadEntries(caregiverId)
       loadPaidPeriods(caregiverId)
@@ -628,14 +636,14 @@ export function Time() {
         <div className="flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-900">
           <button
             type="button"
-            className="flex-1 rounded-lg bg-white px-3 py-2 text-sm font-medium text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100"
+            className="min-h-11 flex-1 rounded-lg bg-white px-3 py-2 text-sm font-medium text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100"
           >
             Time
           </button>
           <button
             type="button"
             onClick={() => navigate('/pto')}
-            className="flex-1 rounded-lg px-3 py-2 text-sm font-medium text-gray-500 dark:text-gray-400"
+            className="min-h-11 flex-1 rounded-lg px-3 py-2 text-sm font-medium text-gray-500 dark:text-gray-400"
           >
             PTO
           </button>
@@ -671,6 +679,7 @@ export function Time() {
             <Field label="Unpaid break (minutes)">
               <input
                 type="number"
+                inputMode="numeric"
                 min="0"
                 className={inputClass}
                 value={breakMinutes}
@@ -713,10 +722,10 @@ export function Time() {
           </p>
           <div className="-my-1 divide-y divide-gray-100 dark:divide-gray-700">
             {unloggedShifts.map((occ) => (
-              <div key={`${occ.date}-${occ.shift.id}`} className="flex items-center justify-between gap-2 py-1.5">
+              <div key={`${occ.date}-${occ.shift.id}`} className="flex items-center justify-between gap-2 py-1">
                 <button
                   type="button"
-                  className="min-w-0 text-left"
+                  className="min-h-11 min-w-0 flex-1 text-left"
                   onClick={() => { setDate(occ.date); setError(null); setShowForm(true) }}
                 >
                   <p className="text-sm text-gray-900 dark:text-gray-100">
@@ -730,7 +739,7 @@ export function Time() {
                 </button>
                 <Button
                   variant="secondary"
-                  className="shrink-0 px-4! py-1.5!"
+                  className="shrink-0 px-4!"
                   disabled={quickLogging !== null}
                   onClick={() => quickLog(`${occ.date}-${occ.shift.id}`, [occ])}
                 >
@@ -742,13 +751,15 @@ export function Time() {
         </Card>
       )}
 
-      {activeEntries.length === 0 ? (
+      {listLoading ? (
+        <Skeleton />
+      ) : activeEntries.length === 0 ? (
         <Card>
           <p className="text-sm text-gray-500 dark:text-gray-400">No time entries yet.</p>
         </Card>
       ) : (
         <div className="space-y-2">
-          <p className="px-1 text-[11px] text-gray-400 dark:text-gray-500">
+          <p className="px-1 text-xs text-gray-500 dark:text-gray-400">
             Tap an entry for details. Swipe left to archive{isParentOrCoAdmin ? ', swipe right to approve' : ''}.
           </p>
           {entriesByWeek.map((week) => (
@@ -802,20 +813,20 @@ export function Time() {
                       <p className="text-xs text-gray-500 dark:text-gray-400">
                         {displayStart}–{displayEnd} · {formatHours(entry.paid_hours)}
                         {scheduledForDay !== null && (
-                          <span className="text-gray-400 dark:text-gray-500">
+                          <span className="text-gray-500 dark:text-gray-400">
                             {' '}
                             (scheduled {formatHours(scheduledForDay)})
                           </span>
                         )}
                       </p>
                       {entry.nanny_note && (
-                        <p className="text-xs text-gray-400 mt-0.5 dark:text-gray-500">
+                        <p className="text-xs text-gray-500 mt-0.5 dark:text-gray-400">
                           {isNanny ? '' : 'Nanny: '}
                           {entry.nanny_note}
                         </p>
                       )}
                       {entry.parent_note && (
-                        <p className="text-xs text-gray-400 mt-0.5 dark:text-gray-500">
+                        <p className="text-xs text-gray-500 mt-0.5 dark:text-gray-400">
                           {isNanny ? 'Parent: ' : ''}
                           {entry.parent_note}
                         </p>
@@ -825,7 +836,7 @@ export function Time() {
                       <StatusChip status={isActiveClock ? activeClockChip : entry.status} />
                       {canApprove(entry) && (
                         <button
-                          className="text-xs text-green-600 underline dark:text-green-400"
+                          className="min-h-11 rounded-xl bg-green-50 px-3 text-sm font-semibold text-green-700 active:bg-green-100 disabled:opacity-50 dark:bg-green-500/15 dark:text-green-300"
                           onClick={(e) => {
                             e.stopPropagation()
                             approveEntries([entry])
@@ -849,7 +860,7 @@ export function Time() {
       {archivedEntries.length > 0 && (
         <div>
           <button
-            className="flex w-full items-center justify-between px-1 py-2 text-sm font-medium text-gray-500 dark:text-gray-400"
+            className="flex min-h-11 w-full items-center justify-between px-1 py-2 text-sm font-medium text-gray-500 dark:text-gray-400"
             onClick={() => setShowArchive((s) => !s)}
           >
             <span>Archived ({archivedEntries.length})</span>
@@ -878,7 +889,7 @@ export function Time() {
                         </div>
                         {canRestore(entry) && (
                           <button
-                            className="shrink-0 text-xs text-blue-600 underline dark:text-blue-400"
+                            className="shrink-0 inline-flex min-h-11 items-center px-1 text-sm font-medium text-blue-600 dark:text-blue-400"
                             onClick={(e) => {
                               e.stopPropagation()
                               setArchived(entry, false)
@@ -903,13 +914,13 @@ export function Time() {
             <div className="flex items-center gap-2">
               <StatusChip status={detailEntry.id === activeClockEntry?.id ? activeClockChip : detailEntry.status} />
               {detailEntry.deleted_at && (
-                <span className="text-[11px] text-gray-400 dark:text-gray-500">
+                <span className="text-xs text-gray-500 dark:text-gray-400">
                   Archived {detailEntry.deleted_at.slice(0, 10)}
                 </span>
               )}
             </div>
             {detailEntry.clock_in_at && (
-              <p className="text-xs text-gray-400 dark:text-gray-500">
+              <p className="text-xs text-gray-500 dark:text-gray-400">
                 Original clock: {formatDateTime(detailEntry.clock_in_at, timeFormat)}
                 {detailEntry.clock_out_at && ` – ${formatDateTime(detailEntry.clock_out_at, timeFormat)}`}
               </p>
@@ -953,6 +964,7 @@ export function Time() {
                 <Field label="Unpaid break (minutes)">
                   <input
                     type="number"
+                    inputMode="numeric"
                     min="0"
                     className={inputClass}
                     value={editBreak}
@@ -979,7 +991,7 @@ export function Time() {
                   {formatEntryTimeRange(detailEntry, timeFormat).end} ·{' '}
                   {formatHours(detailEntry.paid_hours)}
                 </p>
-                <p className="text-xs text-gray-400 dark:text-gray-500">
+                <p className="text-xs text-gray-500 dark:text-gray-400">
                   {detailEntry.deleted_at
                     ? canRestore(detailEntry)
                       ? 'Restore this entry to edit it.'

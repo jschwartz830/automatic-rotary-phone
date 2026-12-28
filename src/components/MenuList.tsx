@@ -20,7 +20,7 @@ export function MenuLink({ to, label, detail }: { to: string; label: string; det
         <span className="block text-sm font-medium text-gray-900 dark:text-gray-100">{label}</span>
         {detail && <span className="block truncate text-xs text-gray-500 dark:text-gray-400">{detail}</span>}
       </span>
-      <span className="shrink-0 text-gray-400 dark:text-gray-500" aria-hidden>›</span>
+      <span className="shrink-0 text-gray-500 dark:text-gray-400" aria-hidden>›</span>
     </Link>
   )
 }

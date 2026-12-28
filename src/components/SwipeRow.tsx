@@ -195,6 +195,15 @@ export function SwipeRow({
     onOpen?.()
   }
 
+  // Invisible until the row moves: at rest, their color would show around the
+  // row's rounded corners. Opacity keeps them reachable by keyboard and screen
+  // readers, and hiding waits for the row to finish sliding shut.
+  const panelStyle = (width: number, shown: boolean) => ({
+    width,
+    opacity: shown ? 1 : 0,
+    transition: shown ? 'none' : 'opacity 0ms 220ms',
+  })
+
   function runAction(action: SwipeAction) {
     applyOffset(0)
     action.onAction()
@@ -203,12 +212,12 @@ export function SwipeRow({
   return (
     <div ref={rowRef} className={`relative overflow-hidden ${className}`}>
       {leading && (
-        <div className="absolute inset-y-0 left-0 flex" style={{ width: leadingWidth }}>
+        <div className="absolute inset-y-0 left-0 flex" style={panelStyle(leadingWidth, offset > 0)}>
           <ActionButton action={leading} onRun={runAction} />
         </div>
       )}
       {trailing.length > 0 && (
-        <div className="absolute inset-y-0 right-0 flex" style={{ width: trailingWidth }}>
+        <div className="absolute inset-y-0 right-0 flex" style={panelStyle(trailingWidth, offset < 0)}>
           {trailing.map((action) => (
             <ActionButton key={action.label} action={action} onRun={runAction} />
           ))}

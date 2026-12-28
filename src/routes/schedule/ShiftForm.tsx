@@ -465,6 +465,7 @@ export function ShiftForm({
               <Field label="Day of month">
                 <input
                   type="number"
+                  inputMode="numeric"
                   min="1"
                   max="31"
                   className={inputClass}
@@ -538,6 +539,7 @@ export function ShiftForm({
         <Field label="Break (minutes)">
           <input
             type="number"
+            inputMode="numeric"
             min="0"
             className={inputClass}
             value={breakMinutes}
@@ -545,13 +547,13 @@ export function ShiftForm({
           />
         </Field>
         {recurrenceChoice !== 'once' && (
-          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+          <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
             <input type="checkbox" checked={paidBreak} onChange={(e) => setPaidBreak(e.target.checked)} />
             Break is paid
           </label>
         )}
         {recurrenceChoice !== 'once' && (
-          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+          <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
             <input
               type="checkbox"
               checked={countsTowardGuaranteedHours}
@@ -561,7 +563,7 @@ export function ShiftForm({
           </label>
         )}
         {recurrenceChoice !== 'once' && (
-          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+          <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
             <input
               type="checkbox"
               checked={paidIfFamilyCanceled}
@@ -588,7 +590,7 @@ export function ShiftForm({
         )}
         {previewDates.length > 0 && (
           <div className="rounded-lg bg-gray-50 p-2 text-xs text-gray-500 dark:bg-gray-900 dark:text-gray-400">
-            <p className="font-medium text-gray-600 dark:text-gray-300">Upcoming dates this will generate:</p>
+            <p className="font-medium text-gray-600 dark:text-gray-300">Upcoming dates:</p>
             <p className="mt-0.5">
               {previewDates.map((d) => format(new Date(`${d}T00:00:00`), 'MMM d')).join(', ')}
               {previewHasMore ? '…' : ''}
