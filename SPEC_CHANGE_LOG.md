@@ -8,6 +8,20 @@ items that need your decision rather than ones already resolved.
 
 ---
 
+## 2026-12-28 — Usability pass 2/5: split the Pay and Schedule screens
+
+- No intended behavior change. `Pay.tsx` went from about 2,600 lines to 1,000
+  and `Schedule.tsx` from about 1,560 to 740.
+- Each form or section now lives in its own file and holds its own state:
+  `routes/pay/` (generate, submit, edit hours, payment forms, daily detail,
+  reports) and `routes/schedule/` (shift form, change-day form).
+- Pay-period math and timesheet/payment field mapping moved to
+  `lib/payTotals.ts`; recurring-shift changes to `lib/scheduleActions.ts`.
+- Two small visible differences: errors show inside the open form, and the
+  import result shows next to the import button.
+
+---
+
 ## 2026-12-28 — Usability pass 1/5: fixes for broken or misleading screens
 
 - **Home respects hidden gross pay.** The nanny's Pay tile showed the amount
