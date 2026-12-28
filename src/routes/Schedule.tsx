@@ -46,7 +46,7 @@ function readShowAll(householdId: string | undefined, hasCustomOrder: boolean): 
 export function Schedule() {
   const { user } = useAuth()
   const { household, isParentOrCoAdmin, isNanny, coadminAllowed } = useHousehold()
-  const { caregivers, hasCustomOrder, selectedCaregiverId: caregiverId, setSelectedCaregiverId, colorFor } = useSelectedCaregiver()
+  const { caregivers, hasCustomOrder, selectedCaregiverId: caregiverId, selectedCaregiver, setSelectedCaregiverId, colorFor } = useSelectedCaregiver()
   const { timeFormat } = usePreferences()
   const navigate = useNavigate()
   const weekStartsOn: 0 | 1 = household?.week_start_day === 'monday' ? 1 : 0
@@ -256,7 +256,7 @@ export function Schedule() {
     const exceptions = exceptionsForWeek.filter((ex) => ex.caregiver_id === cgId && ex.date === dayStr)
     const removedShiftIds = new Set(
       exceptions
-        .filter((ex) => ex.exception_type === 'removed_shift' && ex.original_schedule_shift_id)
+        .filter((ex) => (ex.exception_type === 'removed_shift' || ex.exception_type === 'family_cancellation') && ex.original_schedule_shift_id)
         .map((ex) => ex.original_schedule_shift_id)
     )
     const baseHours = occs.reduce((sum, o) => sum + shiftHours(o.shift), 0)
@@ -546,7 +546,7 @@ export function Schedule() {
                               <p className="text-xs text-gray-500 dark:text-gray-400">
                                 Recurring · {formatHours(shiftHours(occ.shift))}
                                 {occ.shift.break_minutes > 0 ? ` · ${occ.shift.break_minutes}m break` : ''}
-                                {d.removedShiftIds.has(occ.shift.id) ? ' · removed this day' : ''}
+                                {d.removedShiftIds.has(occ.shift.id) ? ' · canceled this day' : ''}
                               </p>
                             </div>
                           </div>
@@ -621,9 +621,10 @@ export function Schedule() {
                             <CaregiverSelect compact />
                           </div>
                         )}
-                        {showExceptionForm ? (
+                        {showExceptionForm && selectedCaregiver ? (
                           <ChangeDayForm
-                            caregiverId={caregiverId}
+                            key={`${selectedCaregiver.id}-${dayOccs.map((o) => o.shift.id).join()}`}
+                            caregiver={selectedCaregiver}
                             date={dayStr}
                             dayOccs={dayOccs}
                             onClose={() => setShowExceptionForm(false)}

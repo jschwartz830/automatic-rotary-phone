@@ -7,9 +7,9 @@ import { Modal } from '../../components/Modal'
 import { logAuditEvent } from '../../lib/audit'
 import { round2 } from '../../lib/calc'
 import { formatDay, formatDayRange, formatHours, isValidCalendarDate } from '../../lib/dates'
-import { catchUpPayPeriod, computeCurrentPayPeriod } from '../../lib/payPeriod'
 import { computePeriodTotals, timesheetErrorMessage, timesheetHourFields } from '../../lib/payTotals'
 import { supabase } from '../../lib/supabase'
+import { usePayPeriodFields } from './usePayPeriodFields'
 import type { CaregiverProfile, TimeEntry, Timesheet } from '../../lib/types'
 
 export function GenerateTimesheet({
@@ -28,9 +28,8 @@ export function GenerateTimesheet({
   const navigate = useNavigate()
   const { user } = useAuth()
   const { household } = useHousehold()
-  const [initialPeriod] = useState(() => computeCurrentPayPeriod(caregiver))
-  const [periodStart, setPeriodStart] = useState(initialPeriod.start)
-  const [periodEnd, setPeriodEnd] = useState(initialPeriod.end)
+  const { period, change: changePeriod, catchUp, endsLater } = usePayPeriodFields(caregiver, lastPeriodEnd)
+  const { start: periodStart, end: periodEnd } = period
   const [reimbursements, setReimbursements] = useState('0')
   const [manualAdjustments, setManualAdjustments] = useState('0')
   const [submitting, setSubmitting] = useState(false)
@@ -39,12 +38,6 @@ export function GenerateTimesheet({
   // An active timesheet already covering the exact range being generated --
   // shown with a link to open (and edit) it instead.
   const [duplicateTimesheet, setDuplicateTimesheet] = useState<Timesheet | null>(null)
-
-  function applyCatchUpPeriod() {
-    const { start, end } = catchUpPayPeriod(caregiver, lastPeriodEnd)
-    setPeriodStart(start)
-    setPeriodEnd(end)
-  }
 
   // Generating only creates a draft with the calculated numbers -- no payment
   // record. The parent reviews it (and can edit hours) and then approves it
@@ -196,33 +189,26 @@ export function GenerateTimesheet({
         </p>
       )}
       <form onSubmit={handleGenerateTimesheet} className="space-y-3">
-        <div className="space-y-3">
-          <Field label="Period start">
-            <input
-              type="date"
-              className={dateInputClass}
-              value={periodStart}
-              onChange={(e) => { setPeriodStart(e.target.value); setDuplicateTimesheet(null) }}
-              required
-            />
-          </Field>
-          <Field label="Period end">
-            <input
-              type="date"
-              className={dateInputClass}
-              value={periodEnd}
-              onChange={(e) => { setPeriodEnd(e.target.value); setDuplicateTimesheet(null) }}
-              required
-            />
-          </Field>
-        </div>
-        <button
-          type="button"
-          className="text-xs text-blue-600 underline dark:text-blue-400"
-          onClick={applyCatchUpPeriod}
-        >
-          Catch up since last period{lastPeriodEnd ? ` (${lastPeriodEnd})` : ''}
-        </button>
+        <Field label="Period start">
+          <input type="date" className={dateInputClass} value={periodStart} onChange={(e) => { changePeriod({ start: e.target.value }); setDuplicateTimesheet(null) }} required />
+        </Field>
+        <Field label="Period end">
+          <input type="date" className={dateInputClass} value={periodEnd} onChange={(e) => { changePeriod({ end: e.target.value }); setDuplicateTimesheet(null) }} required />
+        </Field>
+        {endsLater && (
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            This period isn't over yet. Hours logged after today won't be included.
+          </p>
+        )}
+        {catchUp && (
+          <button
+            type="button"
+            className="min-h-11 text-left text-sm text-blue-600 dark:text-blue-400"
+            onClick={() => { changePeriod(catchUp); setDuplicateTimesheet(null) }}
+          >
+            Cover everything through {formatDay(catchUp.end)} instead
+          </button>
+        )}
         <div className="flex gap-3">
           <div className="min-w-0 flex-1">
             <Field label="Reimbursements ($, optional)">

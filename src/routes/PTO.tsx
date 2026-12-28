@@ -8,7 +8,8 @@ import { useSelectedCaregiver } from '../context/SelectedCaregiverContext'
 import { supabase } from '../lib/supabase'
 import { logAuditEvent } from '../lib/audit'
 import { errorMessage } from '../lib/errors'
-import { formatDay, formatDayRange, formatHours, isValidCalendarDate } from '../lib/dates'
+import { formatDay, formatDayRange, formatHours, isValidCalendarDate, todayIso } from '../lib/dates'
+import { useScheduledHours } from '../lib/useScheduledHours'
 import { useLeavePolicies } from '../lib/useLeavePolicies'
 import { computeLeaveBalance, computeLeaveBalanceFromLedger, formatLeaveType, type LeaveBalancePolicy } from '../lib/leave'
 import { downloadCsv } from '../lib/csv'
@@ -42,6 +43,9 @@ export function PTO() {
   const [note, setNote] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [multiDay, setMultiDay] = useState(false)
+  // Hours follow the schedule until someone types their own.
+  const [hoursEdited, setHoursEdited] = useState(false)
   const [isRetroactive, setIsRetroactive] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
   const [showLedger, setShowLedger] = useState(false)
@@ -59,13 +63,28 @@ export function PTO() {
   const unarchivedRequests = requests.filter((r) => !r.archived_at)
 
 
+  function openNewForm(date: string) {
+    setDetailId(null)
+    setLeaveType('pto')
+    setStartDate(date)
+    setEndDate(date)
+    setMultiDay(false)
+    setHours('')
+    setHoursEdited(false)
+    setNote('')
+    setIsRetroactive(false)
+    setError(null)
+    setShowForm(true)
+  }
+
+  const scheduled = useScheduledHours(showForm ? caregiverId : null, startDate, multiDay ? endDate : startDate)
+  const formHours = hoursEdited ? hours : scheduled ? String(scheduled) : ''
+
   // Calendar's "PTO / leave" quick action links here with ?date=YYYY-MM-DD.
   useEffect(() => {
     const linkedDate = searchParams.get('date')
     if (!linkedDate || !isValidCalendarDate(linkedDate)) return
-    setStartDate(linkedDate)
-    setEndDate(linkedDate)
-    setShowForm(true)
+    openNewForm(linkedDate)
     setSearchParams({}, { replace: true })
   }, [searchParams, setSearchParams])
 
@@ -115,8 +134,14 @@ export function PTO() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (!caregiverId || !household || !actor) return
-    if (!isValidCalendarDate(startDate) || (endDate && !isValidCalendarDate(endDate))) {
+    if (!isValidCalendarDate(startDate) || (multiDay && !isValidCalendarDate(endDate))) {
       setError('That date does not exist. Please pick a valid date.')
+      return
+    }
+
+    const lastDate = multiDay ? endDate : startDate
+    if (lastDate < startDate) {
+      setError('The last day is before the first day.')
       return
     }
 
@@ -132,7 +157,7 @@ export function PTO() {
         return
       }
     }
-    if (!isRetroactive && policy && !policy.negative_balance_allowed && hours) {
+    if (!isRetroactive && policy && !policy.negative_balance_allowed && formHours) {
       const policyLedger = ledgerEntries.filter((e) => e.leave_policy_id === policy.id)
       const balancePolicy: LeaveBalancePolicy = {
         leave_type: leaveType,
@@ -145,7 +170,7 @@ export function PTO() {
           ? computeLeaveBalanceFromLedger(balancePolicy, policyLedger)
           : computeLeaveBalance(balancePolicy, unarchivedRequests)
       const available = balance.allowanceHours != null ? balance.allowanceHours - balance.usedHours : Infinity
-      if (Number(hours) > available) {
+      if (Number(formHours) > available) {
         setError(
           `Only ${Math.max(available, 0).toFixed(2)} hrs of ${formatLeaveType(leaveType)} available; negative balances aren't allowed for this leave type. Check "already taken" to record it anyway.`
         )
@@ -163,8 +188,8 @@ export function PTO() {
           leave_policy_id: policy?.id ?? null,
           leave_type: leaveType,
           start_date: startDate,
-          end_date: endDate || startDate,
-          hours_requested: hours ? Number(hours) : null,
+          end_date: lastDate,
+          hours_requested: Number(formHours),
           status: isParentOrCoAdmin ? 'approved' : 'requested',
           nanny_note: isNanny ? note || null : null,
           parent_note: !isNanny ? note || null : null,
@@ -186,13 +211,10 @@ export function PTO() {
         entityType: 'leave_request',
         entityId: request.id,
         action: 'create',
-        after: { leaveType, startDate, endDate, hours, retroactive: isRetroactive },
+        after: { leaveType, startDate, endDate: lastDate, hours: formHours, retroactive: isRetroactive },
       })
 
       setShowForm(false)
-      setHours('')
-      setNote('')
-      setIsRetroactive(false)
       await loadRequests(caregiverId)
     } catch (err) {
       setError(errorMessage(err, 'Could not submit request.'))
@@ -275,6 +297,10 @@ export function PTO() {
     const detailId = original.id
     if (!isValidCalendarDate(startDate) || (endDate && !isValidCalendarDate(endDate))) {
       setError('That date does not exist. Please pick a valid date.')
+      return null
+    }
+    if (endDate && endDate < startDate) {
+      setError('The last day is before the first day.')
       return null
     }
 
@@ -385,11 +411,7 @@ export function PTO() {
         <h1 className="text-xl font-bold text-gray-900 dark:text-gray-50">PTO &amp; Leave</h1>
         <Button
           variant="secondary"
-          onClick={() => {
-            if (detailId) closeDetail()
-            setError(null)
-            setShowForm(true)
-          }}
+          onClick={() => openNewForm(todayIso())}
         >
           {isParentOrCoAdmin ? '+ Record leave' : '+ Request'}
         </Button>
@@ -514,31 +536,60 @@ export function PTO() {
                 ))}
               </select>
             </Field>
-            <div className="space-y-3">
-              <Field label="Start date">
+            <Field label={multiDay ? 'First day' : 'Day'}>
+              <input
+                type="date"
+                className={dateInputClass}
+                value={startDate}
+                onChange={(e) => {
+                  setStartDate(e.target.value)
+                  if (!multiDay || endDate < e.target.value) setEndDate(e.target.value)
+                }}
+                required
+              />
+            </Field>
+            {multiDay ? (
+              <Field label="Last day">
                 <input
                   type="date"
                   className={dateInputClass}
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  min={startDate}
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
                   required
                 />
               </Field>
-              <Field label="End date">
-                <input type="date" className={dateInputClass} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
-              </Field>
-            </div>
+            ) : (
+              <button
+                type="button"
+                className="min-h-11 text-sm text-blue-600 dark:text-blue-400"
+                onClick={() => setMultiDay(true)}
+              >
+                + More than one day
+              </button>
+            )}
             <Field label="Hours">
               <input
                 type="number"
+                inputMode="decimal"
                 step="0.25"
                 min="0.25"
                 required
                 className={inputClass}
-                value={hours}
-                onChange={(e) => setHours(e.target.value)}
+                value={formHours}
+                onChange={(e) => {
+                  setHoursEdited(true)
+                  setHours(e.target.value)
+                }}
               />
             </Field>
+            {scheduled != null && (
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                {scheduled > 0
+                  ? `${formatHours(scheduled)} scheduled ${multiDay ? 'on those days' : 'that day'}.`
+                  : `Nothing scheduled ${multiDay ? 'on those days' : 'that day'}, so enter the hours.`}
+              </p>
+            )}
             <Field label="Note (optional)">
               <input className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} />
             </Field>

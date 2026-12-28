@@ -102,3 +102,39 @@ export function catchUpPayPeriod(
   const resumeStart = toIso(addDays(new Date(`${lastPeriodEnd}T00:00:00`), 1))
   return { start: resumeStart < current.end ? resumeStart : current.start, end: current.end }
 }
+
+/** The pay period that starts on `start`, following the caregiver's pay schedule. */
+function periodStartingOn(caregiver: CaregiverProfile, start: Date): PayPeriodRange {
+  switch (caregiver.pay_frequency) {
+    case 'weekly':
+    case 'biweekly': {
+      const lastDay =
+        caregiver.pay_period_anchor === 'end_day'
+          ? caregiver.pay_period_end_day ?? 6
+          : (caregiver.pay_period_start_day + 6) % 7
+      const earliestEnd = caregiver.pay_frequency === 'weekly' ? start : addDays(start, 7)
+      return { start: toIso(start), end: toIso(nearestWeekday(earliestEnd, lastDay, 'next')) }
+    }
+    case 'semi_monthly':
+      return { start: toIso(start), end: toIso(getDate(start) <= 15 ? setDate(start, 15) : endOfMonth(start)) }
+    case 'monthly':
+    default:
+      return { start: toIso(start), end: toIso(endOfMonth(start)) }
+  }
+}
+
+/**
+ * The oldest period that still needs a timesheet: the one right after the last
+ * timesheet, or, before there are any, the one containing the first logged day.
+ */
+export function nextUnpaidPayPeriod(
+  caregiver: CaregiverProfile,
+  lastPeriodEnd: string | null,
+  firstLoggedDate: string | null,
+  today: Date = new Date()
+): PayPeriodRange {
+  if (lastPeriodEnd) return periodStartingOn(caregiver, addDays(parseISO(lastPeriodEnd), 1))
+  const current = computeCurrentPayPeriod(caregiver, today)
+  if (!firstLoggedDate || firstLoggedDate >= current.start) return current
+  return computeCurrentPayPeriod(caregiver, parseISO(firstLoggedDate))
+}
