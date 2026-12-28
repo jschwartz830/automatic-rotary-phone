@@ -67,6 +67,8 @@ export interface ReminderCard {
   message: string
   // Whose record this is about, so the card can open the right person.
   caregiverId: string
+  // The entry/request/timesheet/payment behind the card, for acting on it in place.
+  recordId?: string
 }
 
 export interface LeaveBalanceSummary {
@@ -133,7 +135,7 @@ export function computeReminders(input: {
   const FALLBACK_GRACE_HOURS = 12
   const SCHEDULE_GRACE_MINUTES = 30
   for (const entry of timeEntries) {
-    if (!entry.clock_in_at || entry.clock_out_at) continue
+    if (!entry.clock_in_at || entry.clock_out_at || entry.deleted_at) continue
     const clockInTime = new Date(entry.clock_in_at)
     const occs = occurrencesByDate.get(entry.date)
     let thresholdMs: number
@@ -157,6 +159,7 @@ export function computeReminders(input: {
       cards.push({
         caregiverId: entry.caregiver_id,
         id: `missing-clock-out-${entry.id}`,
+        recordId: entry.id,
         type: 'missing_clock_out',
         severity: 'warning',
         message: `Clock-out missing for ${formatDate(entry.date)}.`,
@@ -171,6 +174,7 @@ export function computeReminders(input: {
       cards.push({
         caregiverId: ts.caregiver_id,
         id: `pending-approval-${ts.id}`,
+        recordId: ts.id,
         type: 'pending_timesheet_approval',
         severity: 'info',
         message: `Draft timesheet for ${formatDateRange(ts.period_start, ts.period_end)} is ready to review and approve.`,
@@ -180,6 +184,7 @@ export function computeReminders(input: {
       cards.push({
         caregiverId: ts.caregiver_id,
         id: `pending-approval-${ts.id}`,
+        recordId: ts.id,
         type: 'pending_timesheet_approval',
         severity: 'info',
         message: `Timesheet for ${formatDateRange(ts.period_start, ts.period_end)} is ready for review.`,
@@ -193,6 +198,7 @@ export function computeReminders(input: {
       cards.push({
         caregiverId: lr.caregiver_id,
         id: `pto-pending-${lr.id}`,
+        recordId: lr.id,
         type: 'pending_pto_request',
         severity: 'info',
         message: `${lr.leave_type.toUpperCase()} request pending for ${formatDate(lr.start_date)}.`,
@@ -202,6 +208,7 @@ export function computeReminders(input: {
       cards.push({
         caregiverId: lr.caregiver_id,
         id: `upcoming-pto-${lr.id}`,
+        recordId: lr.id,
         type: 'upcoming_pto',
         severity: 'info',
         message: `Upcoming ${lr.leave_type} starting ${formatDate(lr.start_date)}.`,
@@ -210,12 +217,14 @@ export function computeReminders(input: {
   }
 
   for (const pr of paymentRecords) {
-    if (pr.status === 'paid' || pr.status === 'voided') continue
+    // 'corrected' is closed too: the correction raised its own payment.
+    if (pr.status === 'paid' || pr.status === 'voided' || pr.status === 'corrected') continue
     const daysUntilDue = differenceInCalendarDays(parseISO(pr.due_date), today)
     if (daysUntilDue < 0) {
       cards.push({
         caregiverId: pr.caregiver_id,
         id: `payment-overdue-${pr.id}`,
+        recordId: pr.id,
         type: 'payment_overdue',
         severity: 'urgent',
         message: `Payment for ${formatDateRange(pr.period_start, pr.period_end)} is overdue.`,
@@ -228,6 +237,7 @@ export function computeReminders(input: {
       cards.push({
         caregiverId: pr.caregiver_id,
         id: `payment-due-today-${pr.id}`,
+        recordId: pr.id,
         type: 'payment_due',
         severity: 'warning',
         message: `Payment for ${formatDateRange(pr.period_start, pr.period_end)} is due today.`,
@@ -236,6 +246,7 @@ export function computeReminders(input: {
       cards.push({
         caregiverId: pr.caregiver_id,
         id: `payment-due-tomorrow-${pr.id}`,
+        recordId: pr.id,
         type: 'payment_due',
         severity: 'info',
         message: `Payment for ${formatDateRange(pr.period_start, pr.period_end)} is due tomorrow.`,
@@ -244,6 +255,7 @@ export function computeReminders(input: {
       cards.push({
         caregiverId: pr.caregiver_id,
         id: `payment-due-soon-${pr.id}-${daysUntilDue}`,
+        recordId: pr.id,
         type: 'payment_due',
         severity: 'info',
         message: `Payment for ${formatDateRange(pr.period_start, pr.period_end)} is due in ${daysUntilDue} days.`,
@@ -273,7 +285,7 @@ export function computeReminders(input: {
     if (differenceInCalendarDays(today, parseISO(ex.created_at.slice(0, 10))) > SCHEDULE_CHANGE_LOOKBACK_DAYS) continue
     cards.push({
       caregiverId: ex.caregiver_id,
-        id: `schedule-change-${ex.id}`,
+      id: `schedule-change-${ex.id}`,
       type: 'schedule_change',
       severity: 'info',
       message: `Schedule changed for ${formatDate(ex.date)}: ${ex.exception_type.replace(/_/g, ' ')}.`,
@@ -339,7 +351,7 @@ export function buildWeeklySummaryCards(input: {
     )
 
     const upcomingPayment = paymentRecords
-      .filter((p) => p.caregiver_id === cg.id && !p.deleted_at && p.status !== 'paid' && p.status !== 'voided')
+      .filter((p) => p.caregiver_id === cg.id && !p.deleted_at && p.status !== 'paid' && p.status !== 'voided' && p.status !== 'corrected')
       .sort((a, b) => a.due_date.localeCompare(b.due_date))[0]
 
     const ptoBalance = leaveBalances.find((b) => b.caregiverId === cg.id && b.leaveType === 'pto')
@@ -358,7 +370,7 @@ export function buildWeeklySummaryCards(input: {
 
     return {
       caregiverId: cg.id,
-        id: `weekly-summary-${cg.id}-${weekStartStr}`,
+      id: `weekly-summary-${cg.id}-${weekStartStr}`,
       type: 'weekly_summary',
       severity: 'info',
       message: `${cg.name}: ${parts.join(' · ')}.`,

@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { addDays, format } from 'date-fns'
 import { useAuth } from '../context/AuthContext'
 import { useHousehold } from '../context/HouseholdContext'
+import { useToast } from '../context/ToastContext'
 import { useSelectedCaregiver } from '../context/SelectedCaregiverContext'
 import { supabase } from '../lib/supabase'
 import { logAuditEvent } from '../lib/audit'
@@ -12,6 +13,7 @@ import { useLeavePolicies } from '../lib/useLeavePolicies'
 import { computeLeaveBalance, computeLeaveBalanceFromLedger, formatLeaveType, type LeaveBalancePolicy } from '../lib/leave'
 import { downloadCsv } from '../lib/csv'
 import { Card, Button, Field, inputClass, dateInputClass } from '../components/Card'
+import { applyUsedLedger, reviewLeave, setLeaveArchived, zeroOutLedgerForRequest } from '../lib/recordActions'
 import { CaregiverSelect } from '../components/CaregiverSelect'
 import { StatusChip } from '../components/StatusChip'
 import { SwipeRow } from '../components/SwipeRow'
@@ -25,9 +27,11 @@ export function PTO() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const { user } = useAuth()
+  const { showToast, dataVersion } = useToast()
   const { household, isNanny, isParentOrCoAdmin, coadminAllowed, caregiverProfile } = useHousehold()
   const canExport = isParentOrCoAdmin && coadminAllowed('export_records')
   const { caregivers, selectedCaregiverId: caregiverId } = useSelectedCaregiver()
+  const actor = household && user ? { householdId: household.id, userId: user.id } : null
   const [requests, setRequests] = useState<LeaveRequest[]>([])
   const [ledgerEntries, setLedgerEntries] = useState<LeaveLedgerEntry[]>([])
   const [showForm, setShowForm] = useState(false)
@@ -50,7 +54,7 @@ export function PTO() {
   // view -- a parent/co-admin always sees it regardless of the flag.
   const showPtoBalance = !isNanny || activeCaregiver?.nanny_can_view_pto_balance !== false
   // Archiving an approved request reverses its ledger hours (see
-  // archiveRequest), so the request-based balance fallback has to drop
+  // setLeaveArchived), so the request-based balance fallback has to drop
   // archived rows too or the two ways of computing a balance disagree.
   const unarchivedRequests = requests.filter((r) => !r.archived_at)
 
@@ -64,6 +68,15 @@ export function PTO() {
     setShowForm(true)
     setSearchParams({}, { replace: true })
   }, [searchParams, setSearchParams])
+
+  // Home's leave cards link here with ?request=<id>.
+  useEffect(() => {
+    const linked = requests.find((r) => r.id === searchParams.get('request'))
+    if (!linked) return
+    openDetail(linked)
+    setSearchParams({}, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, setSearchParams, requests])
 
   async function loadRequests(forCaregiverId: string) {
     const [requestsRes, ledgerRes] = await Promise.all([
@@ -82,6 +95,10 @@ export function PTO() {
     setLedgerEntries((ledgerRes.data ?? []) as LeaveLedgerEntry[])
   }
 
+  async function reload() {
+    if (caregiverId) await loadRequests(caregiverId)
+  }
+
   // Close any open form/detail when switching caregivers -- but not on first
   // load, so a Calendar deep link (?date=) can open the form.
   const previousCaregiverId = useRef(caregiverId)
@@ -92,85 +109,12 @@ export function PTO() {
       closeDetail()
     }
     previousCaregiverId.current = caregiverId
-  }, [caregiverId])
-
-  /** Current balance for one policy, read fresh so appended rows stack correctly. */
-  async function policyBalance(forCaregiverId: string, leavePolicyId: string): Promise<number> {
-    const { data } = await supabase
-      .from('leave_ledger')
-      .select('hours_delta')
-      .eq('caregiver_id', forCaregiverId)
-      .eq('leave_policy_id', leavePolicyId)
-    return (data ?? []).reduce((sum: number, r: { hours_delta: number }) => sum + r.hours_delta, 0)
-  }
-
-  // Spec 13.7: every leave event that hits 'approved' must produce a
-  // leave_ledger row -- the balance display switches entirely to ledger-based
-  // math as soon as one exists for a policy (see Balances render below), so a
-  // request approved without a matching ledger entry silently vanishes from
-  // the total.
-  async function applyUsedLedger(
-    request: { caregiver_id: string; id: string },
-    leave: { leave_type: LeaveType; start_date: string; hours_requested: number | null },
-    eventType: 'used' | 'correction',
-    notes: string | null = null
-  ) {
-    if (!leave.hours_requested) return
-    const policy = policies.find((p) => p.leave_type === leave.leave_type)
-    if (!policy) return
-    const currentBalance = await policyBalance(request.caregiver_id, policy.id)
-    await supabase.from('leave_ledger').insert({
-      caregiver_id: request.caregiver_id,
-      leave_policy_id: policy.id,
-      event_date: leave.start_date,
-      event_type: eventType,
-      hours_delta: -leave.hours_requested,
-      balance_after: currentBalance - leave.hours_requested,
-      related_leave_request_id: request.id,
-      created_by: user?.id ?? null,
-      notes,
-    })
-  }
-
-  // Ledger rows are append-only (see leave_ledger RLS), so undoing a request's
-  // effect on the balance -- because it was edited, archived, or restored --
-  // can't mutate the original 'used' row. Instead we net out everything the
-  // request has already contributed per policy and post a single balancing
-  // 'reversal'. Netting (rather than reversing each 'used' row) is what makes
-  // this safe to call repeatedly: a request edited twice, or edited and then
-  // archived, ends up at exactly zero either way.
-  async function zeroOutLedgerForRequest(request: LeaveRequest, notes: string) {
-    const { data } = await supabase
-      .from('leave_ledger')
-      .select('*')
-      .eq('related_leave_request_id', request.id)
-    const rows = (data ?? []) as LeaveLedgerEntry[]
-
-    const netByPolicy = new Map<string, number>()
-    for (const row of rows) {
-      netByPolicy.set(row.leave_policy_id, (netByPolicy.get(row.leave_policy_id) ?? 0) + row.hours_delta)
-    }
-
-    for (const [leavePolicyId, net] of netByPolicy) {
-      if (Math.abs(net) < 0.005) continue
-      const currentBalance = await policyBalance(request.caregiver_id, leavePolicyId)
-      await supabase.from('leave_ledger').insert({
-        caregiver_id: request.caregiver_id,
-        leave_policy_id: leavePolicyId,
-        event_date: format(new Date(), 'yyyy-MM-dd'),
-        event_type: 'reversal',
-        hours_delta: -net,
-        balance_after: currentBalance - net,
-        related_leave_request_id: request.id,
-        created_by: user?.id ?? null,
-        notes,
-      })
-    }
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caregiverId, dataVersion])
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    if (!caregiverId || !household) return
+    if (!caregiverId || !household || !actor) return
     if (!isValidCalendarDate(startDate) || (endDate && !isValidCalendarDate(endDate))) {
       setError('That date does not exist. Please pick a valid date.')
       return
@@ -233,7 +177,7 @@ export function PTO() {
       if (insertError) throw insertError
 
       if (request.status === 'approved') {
-        await applyUsedLedger(request, request, 'used')
+        await applyUsedLedger(actor, request, request, 'used')
       }
 
       await logAuditEvent({
@@ -264,33 +208,12 @@ export function PTO() {
       setError('Enter the hours for this leave, then approve it.')
       return false
     }
+    if (!actor) return false
     setError(null)
     try {
-      const { error: updateError } = await supabase
-        .from('leave_requests')
-        .update({ status, reviewed_by: user?.id ?? null, reviewed_at: new Date().toISOString() })
-        .eq('id', request.id)
-      if (updateError) throw updateError
-
-      if (status === 'approved') {
-        await applyUsedLedger(request, request, 'used')
-      } else {
-        // A request that was approved and is now rejected must give its hours
-        // back; a no-op for one that was never approved.
-        await zeroOutLedgerForRequest(request, 'Reversal for rejected leave')
-      }
-
-      await logAuditEvent({
-        householdId: household?.id ?? '',
-        actorUserId: user?.id ?? '',
-        entityType: 'leave_request',
-        entityId: request.id,
-        action: status === 'approved' ? 'approve' : 'reject',
-        before: { status: request.status },
-        after: { status },
-      })
-
-      if (caregiverId) await loadRequests(caregiverId)
+      const undo = await reviewLeave(actor, request, status)
+      showToast(`${status === 'approved' ? 'Approved' : 'Declined'} ${formatLeaveType(request.leave_type)}, ${formatDayRange(request.start_date, request.end_date)}`, undo)
+      await reload()
       return true
     } catch (err) {
       setError(errorMessage(err, 'Could not update request.'))
@@ -348,7 +271,7 @@ export function PTO() {
 
   /** Saves the open sheet's fields; returns the updated request, or null if it failed. */
   async function saveDetail(original: LeaveRequest): Promise<LeaveRequest | null> {
-    if (!caregiverId || !household) return null
+    if (!caregiverId || !household || !actor) return null
     const detailId = original.id
     if (!isValidCalendarDate(startDate) || (endDate && !isValidCalendarDate(endDate))) {
       setError('That date does not exist. Please pick a valid date.')
@@ -383,8 +306,9 @@ export function PTO() {
       // must not re-apply its hours -- only a live approved request gets its
       // ledger effect rewritten.
       if (original.status === 'approved' && !original.archived_at) {
-        await zeroOutLedgerForRequest(original, 'Reversal for edited PTO entry')
+        await zeroOutLedgerForRequest(actor, original, 'Reversal for edited PTO entry')
         await applyUsedLedger(
+          actor,
           original,
           { leave_type: leaveType, start_date: startDate, hours_requested: newHours },
           'correction',
@@ -417,68 +341,17 @@ export function PTO() {
     }
   }
 
-  // Archiving is reversible and works from any status -- including 'approved',
-  // which is the whole point: a parent who recorded leave that never happened
-  // needs it gone. Archiving an approved request also hands its hours back
-  // (and unarchiving takes them again), so the balance always matches what's
-  // actually on the list.
-  async function archiveRequest(request: LeaveRequest) {
-    if (!household) return
+  async function setArchived(request: LeaveRequest, archived: boolean) {
+    if (!actor) return
     setArchivingId(request.id)
     setError(null)
     try {
-      const { error: archiveError } = await supabase
-        .from('leave_requests')
-        .update({ archived_at: new Date().toISOString(), archived_by: user?.id ?? null })
-        .eq('id', request.id)
-      if (archiveError) throw archiveError
-
-      if (request.status === 'approved') {
-        await zeroOutLedgerForRequest(request, 'Reversal for archived PTO entry')
-      }
-
-      await logAuditEvent({
-        householdId: household.id,
-        actorUserId: user?.id ?? '',
-        entityType: 'leave_request',
-        entityId: request.id,
-        action: 'archive',
-        before: { status: request.status, hours: request.hours_requested },
-      })
+      const undo = await setLeaveArchived(actor, request, archived)
+      showToast(`${archived ? 'Archived' : 'Restored'} ${formatLeaveType(request.leave_type)}, ${formatDayRange(request.start_date, request.end_date)}`, undo)
       if (detailId === request.id) closeDetail()
-      if (caregiverId) await loadRequests(caregiverId)
+      await reload()
     } catch (err) {
-      setError(errorMessage(err, 'Could not archive entry.'))
-    } finally {
-      setArchivingId(null)
-    }
-  }
-
-  async function unarchiveRequest(request: LeaveRequest) {
-    if (!household) return
-    setArchivingId(request.id)
-    setError(null)
-    try {
-      const { error: unarchiveError } = await supabase
-        .from('leave_requests')
-        .update({ archived_at: null, archived_by: null })
-        .eq('id', request.id)
-      if (unarchiveError) throw unarchiveError
-
-      if (request.status === 'approved') {
-        await applyUsedLedger(request, request, 'correction', 'Restored archived PTO entry')
-      }
-
-      await logAuditEvent({
-        householdId: household.id,
-        actorUserId: user?.id ?? '',
-        entityType: 'leave_request',
-        entityId: request.id,
-        action: 'unarchive',
-      })
-      if (caregiverId) await loadRequests(caregiverId)
-    } catch (err) {
-      setError(errorMessage(err, 'Could not restore entry.'))
+      setError(errorMessage(err, archived ? 'Could not archive entry.' : 'Could not restore entry.'))
     } finally {
       setArchivingId(null)
     }
@@ -730,13 +603,13 @@ export function PTO() {
                           ? {
                               label: 'Restore',
                               tone: 'restore' as const,
-                              onAction: () => unarchiveRequest(r),
+                              onAction: () => setArchived(r, false),
                               disabled: archivingId === r.id,
                             }
                           : {
                               label: 'Archive',
                               tone: 'archive' as const,
-                              onAction: () => archiveRequest(r),
+                              onAction: () => setArchived(r, true),
                               disabled: archivingId === r.id,
                             },
                       ]
@@ -872,7 +745,7 @@ export function PTO() {
                       {detailIsDirty(detailRequest) ? 'Save & approve' : 'Approve'}
                     </Button>
                     <Button variant="secondary" className="flex-1" onClick={async () => { if (await reviewRequest(detailRequest, 'rejected')) closeDetail() }}>
-                      Reject
+                      Decline
                     </Button>
                   </>
                 )}
@@ -881,7 +754,7 @@ export function PTO() {
                     variant="secondary"
                     className="flex-1"
                     disabled={archivingId === detailRequest.id}
-                    onClick={() => unarchiveRequest(detailRequest)}
+                    onClick={() => setArchived(detailRequest, false)}
                   >
                     {archivingId === detailRequest.id ? 'Restoring…' : 'Restore'}
                   </Button>
@@ -890,7 +763,7 @@ export function PTO() {
                     variant="danger"
                     className="flex-1"
                     disabled={archivingId === detailRequest.id}
-                    onClick={() => archiveRequest(detailRequest)}
+                    onClick={() => setArchived(detailRequest, true)}
                   >
                     {archivingId === detailRequest.id ? 'Archiving…' : 'Archive'}
                   </Button>

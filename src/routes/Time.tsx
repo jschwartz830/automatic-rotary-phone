@@ -3,18 +3,21 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useHousehold } from '../context/HouseholdContext'
 import { usePreferences } from '../context/PreferencesContext'
+import { useToast } from '../context/ToastContext'
 import { useSelectedCaregiver } from '../context/SelectedCaregiverContext'
 import { supabase } from '../lib/supabase'
 import { logAuditEvent } from '../lib/audit'
 import { errorMessage } from '../lib/errors'
-import { hoursBetween, round2 } from '../lib/calc'
+import { hoursBetween } from '../lib/calc'
 import { formatDay, formatDayRange, formatHours, isValidCalendarDate, todayIso, toIsoDate } from '../lib/dates'
 import { addDays, parseISO, startOfWeek, subDays } from 'date-fns'
 import { generateShiftsForRange, shiftHours, type GeneratedShiftOccurrence } from '../lib/schedule'
+import { approveTimeEntries, logShiftsAsScheduled, setTimeEntriesArchived } from '../lib/recordActions'
 import { computeReminders } from '../lib/reminders'
 import { validateTimeEntry, type ActingRole } from '../lib/timeValidation'
 import { formatDateTime, formatEntryTimeRange, formatTimeCompact } from '../lib/time'
 import { Card, Button, Field, inputClass, dateInputClass, timeInputClass } from '../components/Card'
+import { ClockCard } from '../components/ClockCard'
 import { CaregiverSelect } from '../components/CaregiverSelect'
 import { StatusChip } from '../components/StatusChip'
 import { SwipeRow } from '../components/SwipeRow'
@@ -54,9 +57,11 @@ export function Time() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const { user } = useAuth()
+  const { showToast, dataVersion } = useToast()
   const { timeFormat } = usePreferences()
   const { household, isNanny, isParentOrCoAdmin, caregiverProfile } = useHousehold()
   const { caregivers, selectedCaregiverId: caregiverId } = useSelectedCaregiver()
+  const actor = household && user ? { householdId: household.id, userId: user.id } : null
   const [entries, setEntries] = useState<TimeEntry[]>([])
   const [paidPeriods, setPaidPeriods] = useState<{ start: string; end: string }[]>([])
   const [templates, setTemplates] = useState<ScheduleTemplate[]>([])
@@ -78,8 +83,6 @@ export function Time() {
   const [scheduledShiftId, setScheduledShiftId] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [clockNote, setClockNote] = useState('')
-  const [clockSubmitting, setClockSubmitting] = useState(false)
 
   // Detail-sheet state: tapping a row opens it with the entry's values loaded
   // into the edit form.
@@ -92,7 +95,7 @@ export function Time() {
   const [editSaving, setEditSaving] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
   const [showArchive, setShowArchive] = useState(false)
-  const [bulkApproving, setBulkApproving] = useState(false)
+  const [approving, setApproving] = useState(false)
   const [quickLogging, setQuickLogging] = useState<string | null>(null)
   // Leave and cancel-type schedule changes for the recent window, so the
   // "Not logged yet" list doesn't nag about days that weren't meant to be worked.
@@ -171,6 +174,10 @@ export function Time() {
     setEntries((data ?? []) as TimeEntry[])
   }
 
+  async function reloadEntries() {
+    if (caregiverId) await loadEntries(caregiverId)
+  }
+
   // Spec 13.4 Validation "Parent attempts to edit a paid/locked period" --
   // only the date ranges of payment_records rows money has actually moved
   // for (paid/partially_paid) are needed, not the full row.
@@ -217,7 +224,7 @@ export function Time() {
       loadRecentOff(caregiverId)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [caregiverId])
+  }, [caregiverId, dataVersion])
 
   // Loaded so the "Overdue" clock-out chip below can respect a household's
   // own per-type reminder toggle (More.tsx), the same gate Home.tsx's Today
@@ -292,108 +299,43 @@ export function Time() {
     }
   }
 
-  async function approveEntry(entry: TimeEntry) {
+  async function approveEntries(toApprove: TimeEntry[]): Promise<boolean> {
+    if (toApprove.length === 0 || !actor) return false
+    setApproving(true)
     setError(null)
-    const { error: approveError } = await supabase
-      .from('time_entries')
-      .update({ status: 'approved', updated_by: user?.id ?? null })
-      .eq('id', entry.id)
-    if (approveError) {
-      const message = errorMessage(approveError, 'Could not approve entry.')
+    try {
+      const undo = await approveTimeEntries(actor, toApprove)
+      showToast(toApprove.length === 1 ? `Approved ${formatDay(toApprove[0].date)}` : `Approved ${toApprove.length} entries`, undo)
+      await reloadEntries()
+      return true
+    } catch (err) {
+      const message = errorMessage(err, 'Could not approve.')
       setError(message)
       setEditError(message)
       return false
+    } finally {
+      setApproving(false)
     }
-    if (household) {
-      await logAuditEvent({
-        householdId: household.id,
-        actorUserId: user?.id ?? '',
-        entityType: 'time_entry',
-        entityId: entry.id,
-        action: 'approve',
-        before: { status: entry.status },
-        after: { status: 'approved' },
-      })
-    }
-    if (caregiverId) await loadEntries(caregiverId)
-    return true
   }
 
-  async function approveEntries(toApprove: TimeEntry[]) {
-    if (toApprove.length === 0) return
-    setBulkApproving(true)
-    setError(null)
-    const { error: approveError } = await supabase
-      .from('time_entries')
-      .update({ status: 'approved', updated_by: user?.id ?? null })
-      .in('id', toApprove.map((e) => e.id))
-    if (approveError) {
-      setError(errorMessage(approveError, 'Could not approve entries.'))
-    } else if (household) {
-      await Promise.all(
-        toApprove.map((entry) =>
-          logAuditEvent({
-            householdId: household.id,
-            actorUserId: user?.id ?? '',
-            entityType: 'time_entry',
-            entityId: entry.id,
-            action: 'approve',
-            before: { status: entry.status },
-            after: { status: 'approved' },
-          })
-        )
-      )
-    }
-    if (caregiverId) await loadEntries(caregiverId)
-    setBulkApproving(false)
-  }
-
-  // One-tap "worked as scheduled" for a shift in the recent window that has
-  // no entry yet. Same insert as the manual form with the scheduled times.
-  async function quickLog(occ: GeneratedShiftOccurrence) {
-    if (!caregiverId || !household) return
-    const key = `${occ.date}-${occ.shift.id}`
+  // One-tap "worked as scheduled" for shifts with no entry yet.
+  async function quickLog(key: string, occurrences: GeneratedShiftOccurrence[]) {
+    if (!caregiverId || !actor) return
     setQuickLogging(key)
     setError(null)
     try {
-      const start = occ.shift.start_time.slice(0, 5)
-      const end = occ.shift.end_time.slice(0, 5)
-      const paidHours = hoursBetween(start, end, occ.shift.break_minutes)
-      const { data: entry, error: insertError } = await supabase
-        .from('time_entries')
-        .insert({
-          caregiver_id: caregiverId,
-          date: occ.date,
-          schedule_shift_id: occ.shift.id,
-          manual_start_time: start,
-          manual_end_time: end,
-          break_minutes: occ.shift.break_minutes,
-          paid_hours: paidHours,
-          method: 'manual',
-          status: 'submitted',
-          created_by: user?.id ?? null,
-        })
-        .select()
-        .single()
-      if (insertError) throw insertError
-      await logAuditEvent({
-        householdId: household.id,
-        actorUserId: user?.id ?? '',
-        entityType: 'time_entry',
-        entityId: entry.id,
-        action: 'create',
-        after: { date: occ.date, startTime: start, endTime: end, paidHours, source: 'log_as_scheduled' },
-      })
-      await loadEntries(caregiverId)
+      const undo = await logShiftsAsScheduled(actor, caregiverId, occurrences)
+      showToast(occurrences.length === 1 ? `Logged ${formatDay(occurrences[0].date)}` : `Logged ${occurrences.length} shifts`, undo)
+      await reloadEntries()
     } catch (err) {
-      setError(errorMessage(err, 'Could not log shift.'))
+      setError(errorMessage(err, 'Could not log that.'))
     } finally {
       setQuickLogging(null)
     }
   }
 
   // Per spec 13.4, only the nanny clocks in/out; parents use manual entry.
-  const activeClockEntry = entries.find((e) => e.method === 'clock' && e.clock_in_at && !e.clock_out_at) ?? null
+  const activeClockEntry = entries.find((e) => e.method === 'clock' && e.clock_in_at && !e.clock_out_at && !e.deleted_at) ?? null
 
   // Spec 14.3 Time Screen "Show: ... Missing time warnings" -- reuses the
   // exact same schedule-aware grace-period logic Home.tsx's Today card
@@ -415,85 +357,6 @@ export function Time() {
     }).some((c) => c.type === 'missing_clock_out')
     return isOverdue ? 'missing_clock_out' : 'clocked_in'
   }, [activeClockEntry, templates, shiftsByTemplate, reminderSettings])
-
-  async function handleClockIn() {
-    if (!caregiverId || !household) return
-    setClockSubmitting(true)
-    setError(null)
-    try {
-      const todayStr = todayIso()
-      const todaysShift = generateShiftsForRange(templates, shiftsByTemplate, todayStr, todayStr)[0]?.shift
-      const { data: entry, error: insertError } = await supabase
-        .from('time_entries')
-        .insert({
-          caregiver_id: caregiverId,
-          date: todayStr,
-          schedule_shift_id: todaysShift?.id ?? null,
-          clock_in_at: new Date().toISOString(),
-          method: 'clock',
-          status: 'draft',
-          created_by: user?.id ?? null,
-        })
-        .select()
-        .single()
-      if (insertError) throw insertError
-
-      await logAuditEvent({
-        householdId: household.id,
-        actorUserId: user?.id ?? '',
-        entityType: 'time_entry',
-        entityId: entry.id,
-        action: 'clock_in',
-        after: { clock_in_at: entry.clock_in_at },
-      })
-
-      await loadEntries(caregiverId)
-    } catch (err) {
-      setError(errorMessage(err, 'Could not clock in.'))
-    } finally {
-      setClockSubmitting(false)
-    }
-  }
-
-  async function handleClockOut() {
-    if (!caregiverId || !household || !activeClockEntry) return
-    setClockSubmitting(true)
-    setError(null)
-    try {
-      const clockOutAt = new Date().toISOString()
-      const paidHours = round2(
-        (new Date(clockOutAt).getTime() - new Date(activeClockEntry.clock_in_at!).getTime()) / 3_600_000
-      )
-      const { error: updateError } = await supabase
-        .from('time_entries')
-        .update({
-          clock_out_at: clockOutAt,
-          paid_hours: Math.max(paidHours, 0),
-          status: 'submitted',
-          nanny_note: clockNote || null,
-          updated_by: user?.id ?? null,
-        })
-        .eq('id', activeClockEntry.id)
-      if (updateError) throw updateError
-
-      await logAuditEvent({
-        householdId: household.id,
-        actorUserId: user?.id ?? '',
-        entityType: 'time_entry',
-        entityId: activeClockEntry.id,
-        action: 'clock_out',
-        before: { clock_in_at: activeClockEntry.clock_in_at },
-        after: { clock_out_at: clockOutAt, paidHours },
-      })
-
-      setClockNote('')
-      await loadEntries(caregiverId)
-    } catch (err) {
-      setError(errorMessage(err, 'Could not clock out.'))
-    } finally {
-      setClockSubmitting(false)
-    }
-  }
 
   function editValuesFor(entry: TimeEntry) {
     return {
@@ -543,7 +406,7 @@ export function Time() {
   async function handleApproveFromSheet(entry: TimeEntry) {
     if (editIsDirty(entry)) {
       await handleSaveEdit(entry, true)
-    } else if (await approveEntry(entry)) {
+    } else if (await approveEntries([entry])) {
       closeDetail()
     }
   }
@@ -614,49 +477,17 @@ export function Time() {
     }
   }
 
-  async function handleArchive(entry: TimeEntry) {
-    if (!household) return
+  async function setArchived(entry: TimeEntry, archived: boolean) {
+    if (!actor) return
     setError(null)
-    const { error: archiveError } = await supabase
-      .from('time_entries')
-      .update({ deleted_at: new Date().toISOString(), updated_by: user?.id ?? null })
-      .eq('id', entry.id)
-    if (archiveError) {
-      setError(errorMessage(archiveError, 'Could not archive entry.'))
-      return
+    try {
+      const undo = await setTimeEntriesArchived(actor, [entry], archived)
+      showToast(`${archived ? 'Archived' : 'Restored'} ${formatDay(entry.date)}`, undo)
+      if (detailEntryId === entry.id) closeDetail()
+      await reloadEntries()
+    } catch (err) {
+      setError(errorMessage(err, archived ? 'Could not archive entry.' : 'Could not restore entry.'))
     }
-    await logAuditEvent({
-      householdId: household.id,
-      actorUserId: user?.id ?? '',
-      entityType: 'time_entry',
-      entityId: entry.id,
-      action: 'archive',
-      before: { date: entry.date, status: entry.status, paid_hours: entry.paid_hours },
-    })
-    if (detailEntryId === entry.id) closeDetail()
-    if (caregiverId) await loadEntries(caregiverId)
-  }
-
-  async function handleRestore(entry: TimeEntry) {
-    if (!household) return
-    const { error: restoreError } = await supabase
-      .from('time_entries')
-      .update({ deleted_at: null, updated_by: user?.id ?? null })
-      .eq('id', entry.id)
-    if (restoreError) {
-      setError(errorMessage(restoreError, 'Could not restore entry.'))
-      return
-    }
-    await logAuditEvent({
-      householdId: household.id,
-      actorUserId: user?.id ?? '',
-      entityType: 'time_entry',
-      entityId: entry.id,
-      action: 'restore',
-      before: { date: entry.date, status: entry.status, paid_hours: entry.paid_hours },
-    })
-    if (detailEntryId === entry.id) closeDetail()
-    if (caregiverId) await loadEntries(caregiverId)
   }
 
   const activeEntries = entries.filter((e) => !e.deleted_at)
@@ -683,7 +514,6 @@ export function Time() {
       )
       .filter((occ) => !paidPeriods.some((p) => p.start <= occ.date && p.end >= occ.date))
       .sort((a, b) => b.date.localeCompare(a.date))
-      .slice(0, 5)
   })()
 
   // An in-progress clock entry has no end time to edit yet, and a locked
@@ -695,6 +525,15 @@ export function Time() {
       !entry.deleted_at &&
       entry.status !== 'locked' &&
       (isParentOrCoAdmin || (isNanny && (entry.status === 'draft' || entry.status === 'submitted')))
+    )
+  }
+
+  // Mirrors what the database allows: a nanny can bring back an entry that
+  // hasn't been approved, a parent any that isn't locked.
+  function canRestore(entry: TimeEntry) {
+    return (
+      entry.deleted_at != null &&
+      (isParentOrCoAdmin ? entry.status !== 'locked' : entry.status === 'draft' || entry.status === 'submitted')
     )
   }
 
@@ -803,30 +642,14 @@ export function Time() {
         </div>
       )}
 
-      {isNanny && (
-        <Card title="Clock in / clock out">
-          {activeClockEntry ? (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <p className="text-sm text-gray-600 dark:text-gray-400">
-                  Clocked in since{' '}
-                  {formatDateTime(activeClockEntry.clock_in_at!, timeFormat)}
-                </p>
-                {activeClockChip === 'missing_clock_out' && <StatusChip status="missing_clock_out" label="Overdue" />}
-              </div>
-              <Field label="Note (optional)">
-                <input className={inputClass} value={clockNote} onChange={(e) => setClockNote(e.target.value)} />
-              </Field>
-              <Button className="w-full" variant="danger" onClick={handleClockOut} disabled={clockSubmitting}>
-                {clockSubmitting ? 'Clocking out…' : 'Clock Out'}
-              </Button>
-            </div>
-          ) : (
-            <Button className="w-full" onClick={handleClockIn} disabled={clockSubmitting}>
-              {clockSubmitting ? 'Clocking in…' : 'Clock In'}
-            </Button>
-          )}
-        </Card>
+      {isNanny && caregiverId && (
+        <ClockCard
+          caregiverId={caregiverId}
+          activeEntry={activeClockEntry}
+          todaysShift={generateShiftsForRange(templates, shiftsByTemplate, todayStr, todayStr)[0]?.shift ?? null}
+          overdue={activeClockChip === 'missing_clock_out'}
+          onChanged={reloadEntries}
+        />
       )}
 
       {isParentOrCoAdmin && <CaregiverSelect />}
@@ -872,8 +695,22 @@ export function Time() {
       {unloggedShifts.length > 0 && (
         <Card
           title="Not logged yet"
-          action={<span className="text-[11px] text-gray-400 dark:text-gray-500">Tap a day to adjust times</span>}
+          action={
+            unloggedShifts.length > 1 && (
+              <button
+                type="button"
+                className="-my-2 min-h-11 px-1 text-sm font-semibold text-blue-600 disabled:opacity-50 dark:text-blue-400"
+                disabled={quickLogging !== null}
+                onClick={() => quickLog('all', unloggedShifts)}
+              >
+                {quickLogging === 'all' ? 'Logging…' : `Log all ${unloggedShifts.length}`}
+              </button>
+            )
+          }
         >
+          <p className="-mt-2 mb-2 text-xs text-gray-500 dark:text-gray-400">
+            “Log” records the scheduled hours. Tap a day to change them first.
+          </p>
           <div className="-my-1 divide-y divide-gray-100 dark:divide-gray-700">
             {unloggedShifts.map((occ) => (
               <div key={`${occ.date}-${occ.shift.id}`} className="flex items-center justify-between gap-2 py-1.5">
@@ -895,7 +732,7 @@ export function Time() {
                   variant="secondary"
                   className="shrink-0 px-4! py-1.5!"
                   disabled={quickLogging !== null}
-                  onClick={() => quickLog(occ)}
+                  onClick={() => quickLog(`${occ.date}-${occ.shift.id}`, [occ])}
                 >
                   {quickLogging === `${occ.date}-${occ.shift.id}` ? 'Logging…' : 'Log'}
                 </Button>
@@ -925,7 +762,7 @@ export function Time() {
                 <button
                   type="button"
                   className="rounded-full bg-green-50 px-2.5 py-1 text-xs font-semibold text-green-700 active:bg-green-100 disabled:opacity-50 dark:bg-green-500/15 dark:text-green-300"
-                  disabled={bulkApproving}
+                  disabled={approving}
                   onClick={() => approveEntries(week.approvable)}
                 >
                   ✓ Approve {week.approvable.length === 1 ? '' : `all ${week.approvable.length}`}
@@ -949,12 +786,12 @@ export function Time() {
                 onOpen={() => openDetail(entry)}
                 leadingAction={
                   canApprove(entry)
-                    ? { label: 'Approve', tone: 'approve', onAction: () => approveEntry(entry) }
+                    ? { label: 'Approve', tone: 'approve', onAction: () => approveEntries([entry]) }
                     : null
                 }
                 trailingActions={
                   canModify(entry)
-                    ? [{ label: 'Archive', tone: 'archive', onAction: () => handleArchive(entry) }]
+                    ? [{ label: 'Archive', tone: 'archive', onAction: () => setArchived(entry, true) }]
                     : []
                 }
               >
@@ -991,7 +828,7 @@ export function Time() {
                           className="text-xs text-green-600 underline dark:text-green-400"
                           onClick={(e) => {
                             e.stopPropagation()
-                            approveEntry(entry)
+                            approveEntries([entry])
                           }}
                         >
                           Approve
@@ -1009,7 +846,7 @@ export function Time() {
       )}
       {error && !showForm && <p className="text-sm text-red-600 px-1 dark:text-red-400">{error}</p>}
 
-      {isParentOrCoAdmin && archivedEntries.length > 0 && (
+      {archivedEntries.length > 0 && (
         <div>
           <button
             className="flex w-full items-center justify-between px-1 py-2 text-sm font-medium text-gray-500 dark:text-gray-400"
@@ -1029,7 +866,7 @@ export function Time() {
                     contentClassName=""
                     openLabel={`Open archived time entry for ${entry.date}`}
                     onOpen={() => openDetail(entry)}
-                    leadingAction={{ label: 'Restore', tone: 'restore', onAction: () => handleRestore(entry) }}
+                    leadingAction={canRestore(entry) ? { label: 'Restore', tone: 'restore', onAction: () => setArchived(entry, false) } : null}
                   >
                     <Card>
                       <div className="flex items-start justify-between gap-2 opacity-60">
@@ -1039,15 +876,17 @@ export function Time() {
                             {displayStart}–{displayEnd} · {formatHours(entry.paid_hours)}
                           </p>
                         </div>
-                        <button
-                          className="shrink-0 text-xs text-blue-600 underline dark:text-blue-400"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            handleRestore(entry)
-                          }}
-                        >
-                          Restore
-                        </button>
+                        {canRestore(entry) && (
+                          <button
+                            className="shrink-0 text-xs text-blue-600 underline dark:text-blue-400"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setArchived(entry, false)
+                            }}
+                          >
+                            Restore
+                          </button>
+                        )}
                       </div>
                     </Card>
                   </SwipeRow>
@@ -1142,7 +981,9 @@ export function Time() {
                 </p>
                 <p className="text-xs text-gray-400 dark:text-gray-500">
                   {detailEntry.deleted_at
-                    ? 'Restore this entry to edit it.'
+                    ? canRestore(detailEntry)
+                      ? 'Restore this entry to edit it.'
+                      : 'This entry is archived.'
                     : detailEntry.status === 'locked'
                       ? 'This entry is in a locked pay period and can no longer be edited.'
                       : 'This entry is still clocked in — clock out to edit it.'}
@@ -1157,13 +998,13 @@ export function Time() {
                 </Button>
               )}
               {detailEntry.deleted_at
-                ? isParentOrCoAdmin && (
-                    <Button variant="secondary" className="flex-1" onClick={() => handleRestore(detailEntry)}>
+                ? canRestore(detailEntry) && (
+                    <Button variant="secondary" className="flex-1" onClick={() => setArchived(detailEntry, false)}>
                       Restore
                     </Button>
                   )
                 : canModify(detailEntry) && (
-                    <Button variant="danger" className="flex-1" onClick={() => handleArchive(detailEntry)}>
+                    <Button variant="danger" className="flex-1" onClick={() => setArchived(detailEntry, true)}>
                       Archive
                     </Button>
                   )}

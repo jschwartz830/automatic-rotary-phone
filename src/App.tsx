@@ -2,6 +2,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { HouseholdProvider, useHousehold } from './context/HouseholdContext'
 import { PreferencesProvider } from './context/PreferencesContext'
+import { ToastProvider } from './context/ToastContext'
 import { SelectedCaregiverProvider } from './context/SelectedCaregiverContext'
 import { isSupabaseConfigured } from './lib/supabase'
 import { Layout } from './components/Layout'
@@ -94,7 +95,9 @@ function AppRoutes() {
           <Gate>
             <RequireHousehold>
               <SelectedCaregiverProvider>
-                <Layout />
+                <ToastProvider>
+                  <Layout />
+                </ToastProvider>
               </SelectedCaregiverProvider>
             </RequireHousehold>
           </Gate>

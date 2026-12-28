@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useHousehold } from '../../context/HouseholdContext'
+import { useToast } from '../../context/ToastContext'
 import { Button, Field, inputClass } from '../../components/Card'
 import { Modal } from '../../components/Modal'
 import { logAuditEvent } from '../../lib/audit'
 import { formatDayRange, formatMoney, todayIso } from '../../lib/dates'
 import { errorMessage } from '../../lib/errors'
+import { recordPayment } from '../../lib/recordActions'
 import { supabase } from '../../lib/supabase'
 import type { PaymentRecord } from '../../lib/types'
 
@@ -18,13 +20,14 @@ interface PaymentFormProps {
 export function MarkPaidForm({ payment, onClose, onSaved }: PaymentFormProps) {
   const { user } = useAuth()
   const { household } = useHousehold()
+  const { showToast } = useToast()
   const [value, setValue] = useState(() => (payment.gross_pay_due - (payment.amount_paid ?? 0)).toFixed(2))
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    if (!household) return
+    if (!household || !user) return
     const amount = Number(value)
     if (!(amount > 0)) {
       setError('Enter an amount paid greater than 0.')
@@ -33,25 +36,8 @@ export function MarkPaidForm({ payment, onClose, onSaved }: PaymentFormProps) {
     setSubmitting(true)
     setError(null)
     try {
-      const status = amount < payment.gross_pay_due ? 'partially_paid' : 'paid'
-      const { error: updateError } = await supabase
-        .from('payment_records')
-        .update({
-          status,
-          amount_paid: amount,
-          paid_at: new Date().toISOString(),
-          marked_paid_by: user?.id ?? null,
-        })
-        .eq('id', payment.id)
-      if (updateError) throw updateError
-      await logAuditEvent({
-        householdId: household.id,
-        actorUserId: user?.id ?? '',
-        entityType: 'payment_record',
-        entityId: payment.id,
-        action: status === 'partially_paid' ? 'mark_partially_paid' : 'mark_paid',
-        after: { amount_paid: amount, gross_pay_due: payment.gross_pay_due },
-      })
+      const undo = await recordPayment({ householdId: household.id, userId: user.id }, payment, amount)
+      showToast(`Recorded ${formatMoney(amount)} paid`, undo)
       onClose()
       await onSaved()
     } catch (err) {
@@ -65,7 +51,8 @@ export function MarkPaidForm({ payment, onClose, onSaved }: PaymentFormProps) {
     <Modal title="Mark payment paid" onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-3">
         <p className="text-xs text-gray-500 dark:text-gray-400">
-          Due {formatMoney(payment.gross_pay_due)} for {formatDayRange(payment.period_start, payment.period_end)}. Enter less than the full amount to record a partial payment.
+          {formatMoney(payment.gross_pay_due)} for {formatDayRange(payment.period_start, payment.period_end)}
+          {payment.amount_paid ? `, ${formatMoney(payment.amount_paid)} already paid` : ''}. Enter less to record a partial payment.
         </p>
         <Field label="Amount paid ($)">
           <input
