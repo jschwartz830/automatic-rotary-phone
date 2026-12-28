@@ -24,7 +24,7 @@ export function CaregiverSelect({
   const visible = caregivers.filter((c) => c.employment_status === 'active' || c.id === selectedCaregiverId)
   const chip = (active: boolean) =>
     `flex shrink-0 items-center gap-1.5 rounded-full font-medium transition-colors ${
-      compact ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-sm'
+      compact ? 'min-h-11 px-3 text-xs' : 'min-h-11 px-3.5 text-sm'
     } ${
       active
         ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900'

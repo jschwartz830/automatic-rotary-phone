@@ -1,21 +1,28 @@
 import { useEffect, useRef } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Icon, type IconName } from './Icon'
 import { useHousehold } from '../context/HouseholdContext'
 
-const PARENT_TABS = [
-  { to: '/', label: 'Home', icon: '🏠' },
-  { to: '/time', label: 'Time', icon: '⏱️' },
-  { to: '/calendar', label: 'Calendar', icon: '📅' },
-  { to: '/pay', label: 'Pay', icon: '💵' },
-  { to: '/more', label: 'More', icon: '⋯' },
+interface Tab {
+  to: string
+  label: string
+  icon: IconName
+}
+
+const PARENT_TABS: Tab[] = [
+  { to: '/', label: 'Home', icon: 'home' },
+  { to: '/time', label: 'Time', icon: 'clock' },
+  { to: '/calendar', label: 'Calendar', icon: 'calendar' },
+  { to: '/pay', label: 'Pay', icon: 'pay' },
+  { to: '/more', label: 'More', icon: 'more' },
 ]
 
-const NANNY_TABS = [
-  { to: '/', label: 'Home', icon: '🏠' },
-  { to: '/time', label: 'Time', icon: '⏱️' },
-  { to: '/pto', label: 'PTO', icon: '🌴' },
-  { to: '/pay', label: 'Pay', icon: '💵' },
-  { to: '/more', label: 'More', icon: '⋯' },
+const NANNY_TABS: Tab[] = [
+  { to: '/', label: 'Home', icon: 'home' },
+  { to: '/time', label: 'Time', icon: 'clock' },
+  { to: '/pto', label: 'PTO', icon: 'leave' },
+  { to: '/pay', label: 'Pay', icon: 'pay' },
+  { to: '/more', label: 'More', icon: 'more' },
 ]
 
 export function Layout() {
@@ -56,7 +63,7 @@ export function Layout() {
           className="pointer-events-none absolute inset-x-0 top-full h-40 bg-white/95 dark:bg-gray-900/95"
         />
         {/* Fixed row height keeps the bar identically sized on every tab,
-            regardless of how each icon glyph happens to measure itself. */}
+            whichever tab is selected. */}
         <div className="flex h-12">
           {tabs.map((tab) => (
             <NavLink
@@ -64,19 +71,19 @@ export function Layout() {
               to={tab.to}
               end={tab.to === '/'}
               className={({ isActive }) =>
-                `flex h-full flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-                  isActive ? 'text-gray-900 dark:text-gray-50' : 'text-gray-400 dark:text-gray-500'
+                `flex h-full flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+                  isActive ? 'text-gray-900 dark:text-gray-50' : 'text-gray-500 dark:text-gray-400'
                 }`
               }
             >
               {({ isActive }) => (
                 <>
                   <span
-                    className={`flex h-6 w-8 items-center justify-center rounded-full text-base leading-none ${
+                    className={`flex h-6 w-8 items-center justify-center rounded-full ${
                       isActive ? 'bg-gray-100 dark:bg-gray-800' : ''
                     }`}
                   >
-                    {tab.icon}
+                    <Icon name={tab.icon} />
                   </span>
                   <span className="leading-none">{tab.label}</span>
                 </>

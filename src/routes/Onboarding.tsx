@@ -193,6 +193,7 @@ export function Onboarding() {
             <Field label="Default hourly rate">
               <input
                 type="number"
+                inputMode="decimal"
                 step="0.01"
                 min="0"
                 className={inputClass}

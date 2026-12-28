@@ -5,6 +5,7 @@ import { PreferencesProvider } from './context/PreferencesContext'
 import { ToastProvider } from './context/ToastContext'
 import { SelectedCaregiverProvider } from './context/SelectedCaregiverContext'
 import { isSupabaseConfigured } from './lib/supabase'
+import { Skeleton } from './components/Skeleton'
 import { Layout } from './components/Layout'
 import { Login } from './routes/Login'
 import { ResetPassword } from './routes/ResetPassword'
@@ -21,8 +22,8 @@ import { SetupRequired } from './routes/SetupRequired'
 
 function Loading() {
   return (
-    <div className="flex h-full w-full items-center justify-center overflow-y-auto bg-gray-50 pt-[env(safe-area-inset-top)] text-sm text-gray-400 dark:bg-gray-900">
-      Loading…
+    <div className="mx-auto h-full w-full max-w-md bg-gray-50 px-4 pt-[calc(env(safe-area-inset-top)+4.5rem)] dark:bg-gray-900">
+      <Skeleton rows={4} />
     </div>
   )
 }

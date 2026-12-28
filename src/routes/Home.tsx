@@ -14,6 +14,7 @@ import { computeLeaveBalance, computeLeaveBalanceFromLedger, formatLeaveType } f
 import { computeGuaranteedHoursBase, generateShiftsForRange, shiftHours, scheduleExceptionHoursDelta } from '../lib/schedule'
 import { errorMessage } from '../lib/errors'
 import { approveTimeEntries, reviewLeave, type Actor, type Undo } from '../lib/recordActions'
+import { Skeleton } from '../components/Skeleton'
 import { ActionCard, type ActionCardButton } from '../components/ActionCard'
 import { Card } from '../components/Card'
 import { ClockCard } from '../components/ClockCard'
@@ -274,7 +275,7 @@ export function Home() {
   const { user } = useAuth()
   const { household, isNanny, isParentOrCoAdmin, coadminAllowed, caregiverProfile } = useHousehold()
   const { showToast, dataVersion } = useToast()
-  const { caregivers, setSelectedCaregiverId, colorFor } = useSelectedCaregiver()
+  const { caregivers, caregiversLoading, setSelectedCaregiverId, colorFor } = useSelectedCaregiver()
   const { timeFormat } = usePreferences()
   const [reminders, setReminders] = useState<ReminderCard[]>([])
   const [todayStatuses, setTodayStatuses] = useState<TodayStatus[]>([])
@@ -305,6 +306,8 @@ export function Home() {
         : []
       : caregivers.map((c) => c.id)
 
+    // Not known yet, which is different from having none.
+    if (caregiverIds.length === 0 && caregiversLoading) return
     if (caregiverIds.length === 0) {
       setReminders([])
       setTodayStatuses([])
@@ -512,7 +515,7 @@ export function Home() {
     return () => {
       cancelled = true
     }
-  }, [caregivers, isNanny, isParentOrCoAdmin, caregiverProfile, household, user, timeFormat, dataVersion, reloadCount])
+  }, [caregivers, caregiversLoading, isNanny, isParentOrCoAdmin, caregiverProfile, household, user, timeFormat, dataVersion, reloadCount])
 
   const weekByCaregiver = new Map(weekSummaries.map((w) => [w.caregiverId, w]))
   const needsYou = reminders.filter((r) => !FYI_REMINDER_TYPES.has(r.type))
@@ -580,13 +583,13 @@ export function Home() {
   return (
     <div className="space-y-4 p-4">
       <div>
-        <p className="text-xs font-medium uppercase tracking-wide text-gray-400 dark:text-gray-500">
+        <p className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
           {format(new Date(), 'EEEE, MMM d')}
         </p>
         <h1 className="text-xl font-bold text-gray-900 dark:text-gray-50">{household?.name}</h1>
       </div>
 
-      {loading && <p className="text-sm text-gray-400 dark:text-gray-500">Loading…</p>}
+      {loading && <Skeleton rows={4} />}
 
       {actionError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{actionError}</p>}
 
@@ -650,7 +653,7 @@ export function Home() {
           action={
             <button
               type="button"
-              className="text-xs text-gray-400 underline dark:text-gray-500"
+              className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-gray-500 dark:text-gray-500"
               onClick={() => {
                 if (household?.id) dismissSetupChecklist(household.id)
                 setSetupDismissed(true)
@@ -747,7 +750,7 @@ export function Home() {
                 className="flex min-h-11 w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-sm text-gray-700 active:bg-gray-50 dark:text-gray-300 dark:active:bg-gray-900"
               >
                 {r.message}
-                <span className="shrink-0 text-gray-400 dark:text-gray-500" aria-hidden>›</span>
+                <span className="shrink-0 text-gray-500 dark:text-gray-400" aria-hidden>›</span>
               </button>
             ))}
           </div>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Navigate } from 'react-router-dom'
 import { useHousehold } from '../context/HouseholdContext'
 import { supabase } from '../lib/supabase'
+import { Skeleton } from '../components/Skeleton'
 import { SubPageHeader } from '../components/MenuList'
 import { Card } from '../components/Card'
 import type { AuditEvent } from '../lib/types'
@@ -74,10 +75,10 @@ export function AuditLog() {
       </p>
 
       {loading ? (
-        <p className="text-sm text-gray-400 dark:text-gray-500">Loading…</p>
+        <Skeleton />
       ) : events.length === 0 ? (
         <Card>
-          <p className="text-sm text-gray-500 dark:text-gray-400">No audit events yet.</p>
+          <p className="text-sm text-gray-500 dark:text-gray-400">No changes yet.</p>
         </Card>
       ) : (
         <div className="space-y-2">
@@ -87,7 +88,7 @@ export function AuditLog() {
             return (
               <Card key={event.id}>
                 <button
-                  className="flex w-full items-center justify-between text-left"
+                  className="flex min-h-11 w-full items-center justify-between text-left"
                   onClick={() => hasDetail && setExpandedId(expanded ? null : event.id)}
                 >
                   <div>
@@ -96,7 +97,7 @@ export function AuditLog() {
                       {actorLabel(event)} · {new Date(event.created_at).toLocaleString()}
                     </p>
                   </div>
-                  {hasDetail && <span className="text-xs text-gray-400 dark:text-gray-500">{expanded ? 'Hide' : 'Details'}</span>}
+                  {hasDetail && <span className="text-xs text-gray-500 dark:text-gray-400">{expanded ? 'Hide' : 'Details'}</span>}
                 </button>
                 {expanded && (
                   <div className="mt-3 space-y-2 border-t border-gray-100 pt-3 text-xs dark:border-gray-700">

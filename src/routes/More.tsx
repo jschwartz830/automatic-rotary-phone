@@ -27,13 +27,13 @@ const COADMIN_PERMISSIONS: { key: string; label: string }[] = [
   { key: 'edit_pay_rate', label: 'Edit pay rate & pay settings' },
   { key: 'edit_pto_policy', label: 'Edit PTO / leave policy' },
   { key: 'edit_guaranteed_hours_policy', label: 'Edit guaranteed-hours settings' },
-  { key: 'edit_schedule', label: 'Edit schedule & exceptions' },
+  { key: 'edit_schedule', label: 'Edit schedule & one-day changes' },
   { key: 'edit_household', label: 'Edit household settings' },
   { key: 'manage_users', label: 'Manage household members' },
-  { key: 'view_audit_log', label: 'View audit log' },
+  { key: 'view_audit_log', label: 'View change history' },
   { key: 'approve_timesheet', label: 'Approve timesheets / request corrections' },
   { key: 'mark_payment_made', label: 'Mark payments made / void / correct' },
-  { key: 'approve_pto', label: 'Approve / reject PTO requests' },
+  { key: 'approve_pto', label: 'Approve / decline PTO requests' },
   { key: 'export_records', label: 'Export records' },
 ]
 
@@ -368,7 +368,7 @@ function MorePage({ section }: { section: string | null }) {
       if (error) throw error
       setJoinCode(code)
     } catch (err) {
-      setJoinCodeError(errorMessage(err, 'Could not generate join code.'))
+      setJoinCodeError(errorMessage(err, 'Could not create join code.'))
     } finally {
       setJoinCodeLoading(false)
     }
@@ -399,7 +399,7 @@ function MorePage({ section }: { section: string | null }) {
       if (error) throw error
       setParentJoinCode(code)
     } catch (err) {
-      setParentJoinCodeError(errorMessage(err, 'Could not generate co-parent code.'))
+      setParentJoinCodeError(errorMessage(err, 'Could not create co-parent code.'))
     } finally {
       setParentJoinCodeLoading(false)
     }
@@ -573,7 +573,7 @@ function MorePage({ section }: { section: string | null }) {
               const setting = reminderSettings.find((s) => s.type === rt.type)
               const enabled = setting?.enabled ?? true
               return (
-                <label key={rt.type} className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                <label key={rt.type} className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
                   <input
                     type="checkbox"
                     checked={enabled}
@@ -604,7 +604,7 @@ function MorePage({ section }: { section: string | null }) {
             />
           ) : (
             <Button variant="secondary" onClick={generateJoinCode} disabled={joinCodeLoading}>
-              {joinCodeLoading ? 'Generating…' : 'Generate join code'}
+              {joinCodeLoading ? 'Creating…' : 'Create join code'}
             </Button>
           )}
           {joinCodeError && <p className="mt-3 text-xs text-red-600 dark:text-red-400">{joinCodeError}</p>}
@@ -627,7 +627,7 @@ function MorePage({ section }: { section: string | null }) {
             />
           ) : (
             <Button variant="secondary" onClick={generateParentJoinCode} disabled={parentJoinCodeLoading}>
-              {parentJoinCodeLoading ? 'Generating…' : 'Generate co-parent code'}
+              {parentJoinCodeLoading ? 'Creating…' : 'Create co-parent code'}
             </Button>
           )}
           {parentJoinCodeError && (
@@ -666,7 +666,7 @@ function MorePage({ section }: { section: string | null }) {
                     </div>
 
                     {member.role === 'parent_admin' && (
-                      <p className="mt-2 text-xs text-gray-400 dark:text-gray-500">Full access — cannot be restricted.</p>
+                      <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Full access — cannot be restricted.</p>
                     )}
 
                     {member.role === 'parent_co_admin' && (
@@ -676,7 +676,7 @@ function MorePage({ section }: { section: string | null }) {
                           return (
                             <label
                               key={perm.key}
-                              className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
+                              className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
                             >
                               <input
                                 type="checkbox"
@@ -697,14 +697,14 @@ function MorePage({ section }: { section: string | null }) {
                           <div className="flex items-center gap-3">
                             <span className="text-xs text-gray-600 dark:text-gray-400">Remove this member?</span>
                             <button
-                              className="text-xs text-red-600 underline disabled:opacity-50 dark:text-red-400"
+                              className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-red-600 disabled:opacity-50 dark:text-red-400"
                               disabled={savingMemberId === member.id}
                               onClick={() => removeMember(member)}
                             >
                               Yes, remove
                             </button>
                             <button
-                              className="text-xs text-gray-500 underline dark:text-gray-400"
+                              className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-gray-500 dark:text-gray-400"
                               onClick={() => setConfirmRemoveId(null)}
                             >
                               Cancel
@@ -712,7 +712,7 @@ function MorePage({ section }: { section: string | null }) {
                           </div>
                         ) : (
                           <button
-                            className="text-xs text-red-500 underline dark:text-red-400"
+                            className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-red-500 dark:text-red-400"
                             onClick={() => setConfirmRemoveId(member.id)}
                           >
                             Remove
@@ -746,6 +746,7 @@ function MorePage({ section }: { section: string | null }) {
               <Field label="Hourly rate (optional)">
                 <input
                   type="number"
+                  inputMode="decimal"
                   step="0.01"
                   min="0"
                   className={inputClass}
@@ -765,7 +766,7 @@ function MorePage({ section }: { section: string | null }) {
             </form>
           ) : (
             <button
-              className="w-full rounded-xl border border-dashed border-gray-300 py-2.5 text-sm font-medium text-gray-500 dark:border-gray-700 dark:text-gray-400"
+              className="w-full rounded-xl border min-h-11 border-dashed border-gray-300 py-2.5 text-sm font-medium text-gray-500 dark:border-gray-700 dark:text-gray-400"
               onClick={() => setShowAddCaregiver(true)}
             >
               + Add caregiver
@@ -790,7 +791,7 @@ function MorePage({ section }: { section: string | null }) {
                     key={value}
                     type="button"
                     onClick={() => setTheme(value)}
-                    className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                    className={`min-h-11 flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
                       theme === value
                         ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100'
                         : 'text-gray-500 dark:text-gray-400'
@@ -814,7 +815,7 @@ function MorePage({ section }: { section: string | null }) {
                     key={value}
                     type="button"
                     onClick={() => setTimeFormat(value)}
-                    className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                    className={`min-h-11 flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
                       timeFormat === value
                         ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100'
                         : 'text-gray-500 dark:text-gray-400'
@@ -832,7 +833,7 @@ function MorePage({ section }: { section: string | null }) {
       {section === 'account' && (
         <Card>
           <p className="mb-3 text-sm text-gray-600 dark:text-gray-400">{user?.email}</p>
-          <p className="mb-3 text-xs text-gray-400 dark:text-gray-500">
+          <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
             {isParentAdmin ? 'Parent admin' : isParentOrCoAdmin ? 'Parent co-admin' : 'Nanny'}
           </p>
           <form onSubmit={saveMyProfile} className="space-y-3">
@@ -869,7 +870,7 @@ function MorePage({ section }: { section: string | null }) {
         <Card>
           <button
             type="button"
-            className="w-full text-left"
+            className="min-h-11 w-full text-left"
             onClick={() => setShowVersionDetail((s) => !s)}
           >
             <p className="text-sm text-gray-600 dark:text-gray-400">

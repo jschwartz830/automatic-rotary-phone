@@ -11,6 +11,7 @@ import { errorMessage } from '../lib/errors'
 import { formatDay, formatDayRange, formatHours, toIsoDate } from '../lib/dates'
 import { exceptionHours, generateShiftsForRange, scheduleExceptionHoursDelta, shiftHours } from '../lib/schedule'
 import { formatEntryRangeCompact, formatEntryTimeRange, formatTimeCompact, formatTimeOfDay } from '../lib/time'
+import { Icon } from '../components/Icon'
 import { Card, Button } from '../components/Card'
 import { CaregiverSelect } from '../components/CaregiverSelect'
 import { StatusChip } from '../components/StatusChip'
@@ -46,7 +47,7 @@ function readShowAll(householdId: string | undefined, hasCustomOrder: boolean): 
 export function Schedule() {
   const { user } = useAuth()
   const { household, isParentOrCoAdmin, isNanny, coadminAllowed } = useHousehold()
-  const { caregivers, hasCustomOrder, selectedCaregiverId: caregiverId, selectedCaregiver, setSelectedCaregiverId, colorFor } = useSelectedCaregiver()
+  const { caregivers, caregiversLoading, hasCustomOrder, selectedCaregiverId: caregiverId, selectedCaregiver, setSelectedCaregiverId, colorFor } = useSelectedCaregiver()
   const { timeFormat } = usePreferences()
   const navigate = useNavigate()
   const weekStartsOn: 0 | 1 = household?.week_start_day === 'monday' ? 1 : 0
@@ -88,6 +89,15 @@ export function Schedule() {
   const viewIds: string[] = viewingAll ? activeCaregiverIds : caregiverId ? [caregiverId] : []
   const viewKey = viewIds.join(',')
   const loadSeq = useRef(0)
+  // What's on screen, so a day still loading isn't shown as "Off".
+  const weekKey = `${viewKey}|${toIsoDate(weekStart)}`
+  const wantedWeekKey = useRef(weekKey)
+  const [loadedSchedule, setLoadedSchedule] = useState<string | null>(null)
+  const [loadedWeek, setLoadedWeek] = useState<string | null>(null)
+  const gridLoading =
+    viewIds.length > 0
+      ? (loadedSchedule !== viewKey && !scheduleLoadError) || loadedWeek !== weekKey
+      : caregiversLoading
 
   async function loadSchedule(ids: string[]) {
     const seq = loadSeq.current
@@ -122,6 +132,7 @@ export function Schedule() {
     }
     setTemplates(ts)
     setShifts(grouped)
+    setLoadedSchedule(ids.join(','))
   }
 
   async function loadWeek(ids: string[], ws: Date) {
@@ -156,7 +167,9 @@ export function Schedule() {
         .neq('status', 'canceled')
         .neq('status', 'rejected'),
     ])
-    if (seq !== loadSeq.current) return
+    const key = `${ids.join(',')}|${start}`
+    if (seq !== loadSeq.current || key !== wantedWeekKey.current) return
+    setLoadedWeek(key)
     setLeaveForWeek((leaveRes.data ?? []) as LeaveRequest[])
     setActualEntriesForWeek((entriesRes.data ?? []) as TimeEntry[])
     setExceptionsForWeek((exceptionsRes.data ?? []) as ScheduleException[])
@@ -174,6 +187,7 @@ export function Schedule() {
 
   useEffect(() => {
     if (viewIds.length === 0) return
+    wantedWeekKey.current = weekKey
     loadWeek(viewIds, weekStart)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewKey, weekStart, scheduleRevision])
@@ -208,7 +222,7 @@ export function Schedule() {
       .update({ status: 'canceled' })
       .eq('id', exception.id)
     if (cancelError) {
-      setRecurringError(errorMessage(cancelError, 'Could not remove exception.'))
+      setRecurringError(errorMessage(cancelError, 'Could not remove change.'))
       return
     }
     await logAuditEvent({
@@ -314,9 +328,9 @@ export function Schedule() {
   }
 
   const navButton =
-    'flex h-9 w-9 items-center justify-center rounded-full text-lg text-gray-500 active:bg-gray-100 dark:text-gray-400 dark:active:bg-gray-800'
+    'flex h-11 w-11 items-center justify-center rounded-full text-lg text-gray-500 active:bg-gray-100 dark:text-gray-400 dark:active:bg-gray-800'
   const quickAction =
-    'flex items-center justify-center gap-1.5 rounded-xl bg-white px-3 py-2.5 text-sm font-medium text-gray-800 ring-1 ring-gray-200 active:bg-gray-100 dark:bg-gray-800 dark:text-gray-100 dark:ring-gray-700 dark:active:bg-gray-700'
+    'flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-white px-3 py-2.5 text-sm font-medium text-gray-800 ring-1 ring-gray-200 active:bg-gray-100 dark:bg-gray-800 dark:text-gray-100 dark:ring-gray-700 dark:active:bg-gray-700'
 
   return (
     <div className="space-y-4 p-4">
@@ -353,7 +367,7 @@ export function Schedule() {
           </p>
           {!isCurrentWeek && (
             <button
-              className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-600 active:bg-gray-200 dark:bg-gray-800 dark:text-gray-300"
+              className="min-h-11 rounded-full bg-gray-100 px-3.5 text-sm font-medium text-gray-600 active:bg-gray-200 dark:bg-gray-800 dark:text-gray-300"
               onClick={() => changeWeek(new Date())}
             >
               Today
@@ -430,15 +444,20 @@ export function Schedule() {
                     </span>
                     <span
                       className={`text-base font-bold leading-tight ${
-                        isToday ? 'text-white dark:text-gray-900' : isPast ? 'text-gray-400 dark:text-gray-500' : 'text-gray-900 dark:text-gray-100'
+                        isToday ? 'text-white dark:text-gray-900' : isPast ? 'text-gray-500 dark:text-gray-400' : 'text-gray-900 dark:text-gray-100'
                       }`}
                     >
                       {format(day, 'd')}
                     </span>
                   </div>
                   <div className="min-w-0 flex-1 space-y-1.5">
-                    {busy.length === 0 ? (
-                      <p className="pt-2 text-sm text-gray-400 dark:text-gray-500">Off</p>
+                    {gridLoading ? (
+                      <div
+                        data-loading
+                        className="mt-2 h-3.5 w-1/2 rounded bg-gray-100 motion-safe:animate-pulse dark:bg-gray-700"
+                      />
+                    ) : busy.length === 0 ? (
+                      <p className="pt-2 text-sm text-gray-500 dark:text-gray-400">Off</p>
                     ) : (
                       busy.map((d) => (
                         <div key={d.caregiverId} className="flex items-start gap-2">
@@ -504,7 +523,7 @@ export function Schedule() {
                                     {formatHours(d.actualHours)}
                                   </span>
                                   {d.scheduledHours > 0 && (
-                                    <span className="font-normal text-gray-400 dark:text-gray-500"> / {formatHours(d.scheduledHours)}</span>
+                                    <span className="font-normal text-gray-500 dark:text-gray-400"> / {formatHours(d.scheduledHours)}</span>
                                   )}
                                 </>
                               ) : (
@@ -521,7 +540,7 @@ export function Schedule() {
                   </span>
                 </button>
 
-                {isSelected && (busy.length > 0 || isParentOrCoAdmin) && (
+                {isSelected && !gridLoading && (busy.length > 0 || isParentOrCoAdmin) && (
                   <div className="mb-3 space-y-3 rounded-xl bg-gray-50 p-3 dark:bg-gray-900">
                     {busy.map((d) => (
                       <div key={d.caregiverId} className="space-y-2">
@@ -575,20 +594,20 @@ export function Schedule() {
                               </p>
                               {isNanny ? (
                                 ex.nanny_visible_note && (
-                                  <p className="text-xs text-gray-400 dark:text-gray-500">{ex.nanny_visible_note}</p>
+                                  <p className="text-xs text-gray-500 dark:text-gray-400">{ex.nanny_visible_note}</p>
                                 )
                               ) : (
                                 <>
-                                  {ex.parent_note && <p className="text-xs text-gray-400 dark:text-gray-500">{ex.parent_note}</p>}
+                                  {ex.parent_note && <p className="text-xs text-gray-500 dark:text-gray-400">{ex.parent_note}</p>}
                                   {ex.nanny_visible_note && (
-                                    <p className="text-xs text-gray-400 dark:text-gray-500">Nanny sees: {ex.nanny_visible_note}</p>
+                                    <p className="text-xs text-gray-500 dark:text-gray-400">Nanny sees: {ex.nanny_visible_note}</p>
                                   )}
                                 </>
                               )}
                             </div>
                             {isParentOrCoAdmin && (
                               <button
-                                className="shrink-0 text-xs text-red-600 underline dark:text-red-400"
+                                className="shrink-0 inline-flex min-h-11 items-center px-1 text-sm font-medium text-red-600 dark:text-red-400"
                                 onClick={() => handleDeleteException(ex)}
                               >
                                 Undo
@@ -633,19 +652,19 @@ export function Schedule() {
                         ) : (
                           <div className="grid grid-cols-2 gap-2">
                             <button className={quickAction} onClick={() => navigate(`/time?date=${dayStr}`)}>
-                              <span aria-hidden>⏱️</span> Log time
+                              <Icon name="clock" className="h-4 w-4" /> Log time
                             </button>
                             <button className={quickAction} onClick={() => navigate(`/pto?date=${dayStr}`)}>
-                              <span aria-hidden>🌴</span> PTO / leave
+                              <Icon name="leave" className="h-4 w-4" /> PTO / leave
                             </button>
                             <button className={quickAction} onClick={() => setShiftFormTarget({ kind: 'day', date: dayStr })}>
-                              <span aria-hidden>＋</span> Add shift
+                              <Icon name="plus" className="h-4 w-4" /> Add shift
                             </button>
                             <button
                               className={quickAction}
                               onClick={() => setShowExceptionForm(true)}
                             >
-                              <span aria-hidden>✎</span> Change day
+                              <Icon name="edit" className="h-4 w-4" /> Change day
                             </button>
                           </div>
                         )}
@@ -662,7 +681,7 @@ export function Schedule() {
       {sortedShifts.length > 0 && (
         <div>
           <button
-            className="flex w-full items-center justify-between px-1 py-2 text-sm font-semibold text-gray-700 dark:text-gray-300"
+            className="flex min-h-11 w-full items-center justify-between px-1 py-2 text-sm font-semibold text-gray-700 dark:text-gray-300"
             onClick={() => setShowRecurring((v) => !v)}
             aria-expanded={showRecurring}
           >
@@ -697,7 +716,7 @@ export function Schedule() {
                         {!shift.effective_end_date && (
                           <button
                             type="button"
-                            className="text-xs text-gray-700 underline dark:text-gray-200"
+                            className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-gray-700 dark:text-gray-200"
                             disabled={removingShiftId !== null}
                             onClick={() => { setRecurringError(null); setShiftFormTarget({ kind: 'edit', shift, template: shift.template }) }}
                           >
@@ -706,7 +725,7 @@ export function Schedule() {
                         )}
                         <button
                           type="button"
-                          className="text-xs text-red-600 underline dark:text-red-400"
+                          className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-red-600 dark:text-red-400"
                           disabled={removingShiftId !== null}
                           onClick={() => handleDeleteShift(shift)}
                         >

@@ -234,7 +234,7 @@ export function ReportsSection({
   return (
     <div>
       <button
-        className="flex w-full items-center justify-between px-1 py-2 text-sm font-semibold text-gray-700 dark:text-gray-300"
+        className="flex min-h-11 w-full items-center justify-between px-1 py-2 text-sm font-semibold text-gray-700 dark:text-gray-300"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
@@ -260,6 +260,7 @@ export function ReportsSection({
                   <Field label="Year">
                     <input
                       type="number"
+                      inputMode="numeric"
                       className={inputClass}
                       value={annualSummaryYear}
                       onChange={(e) => setAnnualSummaryYear(e.target.value)}

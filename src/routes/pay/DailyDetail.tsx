@@ -55,7 +55,7 @@ function DailyDetailDay({ day }: { day: DailyBreakdown }) {
           {day.entryStatuses.length > 0 ? (
             day.entryStatuses.map((s) => <StatusChip key={s} status={s} />)
           ) : (
-            <span className="text-[11px] text-gray-400 dark:text-gray-500">No entry</span>
+            <span className="text-xs text-gray-500 dark:text-gray-400">No entry</span>
           )}
         </div>
       </div>
@@ -86,7 +86,7 @@ function DailyDetailDay({ day }: { day: DailyBreakdown }) {
           {day.entryTimeRanges.map(formatEntryTimeRange).join(', ')}
         </p>
       )}
-      {notes && <p className="mt-1 text-[11px] italic text-gray-400 dark:text-gray-500">{notes}</p>}
+      {notes && <p className="mt-1 text-[11px] italic text-gray-500 dark:text-gray-400">{notes}</p>}
     </div>
   )
 }
@@ -160,16 +160,16 @@ export function DailyDetail({
     <div className="border-t border-gray-100 pt-3 dark:border-gray-700">
       <button
         type="button"
-        className="flex w-full items-center justify-between text-xs font-semibold text-gray-700 dark:text-gray-300"
+        className="flex min-h-11 w-full items-center justify-between text-xs font-semibold text-gray-700 dark:text-gray-300"
         aria-expanded={open}
         onClick={toggle}
       >
         <span>Daily detail</span>
-        <span className="text-gray-400 dark:text-gray-500">{open ? '▲' : '▼'}</span>
+        <span className="text-gray-500 dark:text-gray-400">{open ? '▲' : '▼'}</span>
       </button>
       {open && (
         <div className="mt-2 space-y-2">
-          {loading && <p className="text-xs text-gray-400 dark:text-gray-500">Loading…</p>}
+          {loading && <p className="text-xs text-gray-500 dark:text-gray-400">Loading…</p>}
           {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
           {!loading && !error && rows?.map((day) => <DailyDetailDay key={day.date} day={day} />)}
         </div>

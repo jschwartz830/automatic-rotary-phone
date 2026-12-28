@@ -6,7 +6,8 @@ export function Card({ title, children, action }: { title?: string; children: Re
       {(title || action) && (
         <div className="mb-3 flex items-center justify-between">
           {title && <h2 className="text-sm font-semibold tracking-tight text-gray-900 dark:text-gray-100">{title}</h2>}
-          {action}
+          {/* Pulled out of the flow a little so a full-size button doesn't stretch the header. */}
+          {action && <div className="-my-3 flex items-center">{action}</div>}
         </div>
       )}
       {children}
@@ -30,7 +31,7 @@ export function Button({
   className?: string
 }) {
   const base =
-    'inline-flex items-center justify-center rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none disabled:active:scale-100'
+    'inline-flex min-h-11 items-center justify-center rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none disabled:active:scale-100'
   const variants: Record<string, string> = {
     primary: 'bg-gray-900 text-white active:bg-gray-700 dark:bg-gray-100 dark:text-gray-900 dark:active:bg-gray-300',
     secondary: 'bg-gray-100 text-gray-900 active:bg-gray-200 dark:bg-gray-700 dark:text-gray-100 dark:active:bg-gray-600',

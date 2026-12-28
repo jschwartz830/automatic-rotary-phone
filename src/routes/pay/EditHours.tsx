@@ -241,7 +241,7 @@ export function EditHours({
         </div>
         <button
           type="button"
-          className="text-xs text-blue-600 underline disabled:opacity-50 dark:text-blue-400"
+          className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-blue-600 disabled:opacity-50 dark:text-blue-400"
           disabled={recalculating}
           onClick={() => recalculateFromRecords()}
         >
@@ -253,7 +253,8 @@ export function EditHours({
               <Field label={f.label}>
                 <input
                   type="number"
-                  inputMode="decimal"
+                  // Phone number pads have no minus sign, and adjustments can be negative.
+                  inputMode={f.key === 'manual_adjustments' ? undefined : 'decimal'}
                   step={f.step}
                   className={inputClass}
                   value={hours[f.key]}
