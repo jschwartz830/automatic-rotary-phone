@@ -9,7 +9,7 @@ import { useToast } from '../context/ToastContext'
 import { useSelectedCaregiver } from '../context/SelectedCaregiverContext'
 import { deviceTimezone, formatDay, formatDayRange, formatHours, formatMoney, sameClock, toIsoDate } from '../lib/dates'
 import { supabase } from '../lib/supabase'
-import { buildWeeklySummaryCards, computeReminders, type LeaveBalanceSummary, type ReminderCard } from '../lib/reminders'
+import { computeReminders, type LeaveBalanceSummary, type ReminderCard } from '../lib/reminders'
 import { computeLeaveBalance, computeLeaveBalanceFromLedger, formatLeaveType } from '../lib/leave'
 import { computeGuaranteedHoursBase, generateShiftsForRange, shiftHours, scheduleExceptionHoursDelta } from '../lib/schedule'
 import { errorMessage } from '../lib/errors'
@@ -46,9 +46,8 @@ interface TodayStatus {
 }
 
 // Spec 14.1 "Current Week" card fields: scheduled hours, actual hours,
-// guaranteed hours, timesheet status. "Estimated payable hours" is
-// deliberately left off this card -- like the weekly_summary digest
-// (see SPEC_CHANGE_LOG.md), a full payable-hours number depends on PTO/sick/
+// guaranteed hours, timesheet status, plus time off left and the next payment.
+// "Estimated payable hours" is deliberately left off this card: a full payable-hours number depends on PTO/sick/
 // holiday/family-cancellation hours and overtime, which is only authoritative
 // once run through the real pay-period calc in Pay.tsx; a second
 // approximation here risked quietly disagreeing with it.
@@ -59,6 +58,8 @@ interface WeekSummary {
   actualHours: number
   guaranteedHours: number | null
   timesheetStatus: string | null
+  /** Leave left and the next payment, as short phrases. */
+  extras: string[]
 }
 
 function buildTodayStatuses(input: {
@@ -105,6 +106,10 @@ function buildWeekSummaries(input: {
   shiftsById: Record<string, ScheduleShift>
   timeEntries: TimeEntry[]
   timesheets: Timesheet[]
+  leaveBalances: LeaveBalanceSummary[]
+  paymentRecords: PaymentRecord[]
+  // Payments already listed under "Needs you" aren't repeated here.
+  flaggedPaymentIds: Set<string>
   // Gates the guaranteed-hours line by nanny_can_view_guaranteed_hours (spec
   // 11/15.4), same as the timesheet/payment breakdown in Pay.tsx.
   viewerIsNanny: boolean
@@ -119,6 +124,9 @@ function buildWeekSummaries(input: {
     shiftsById,
     timeEntries,
     timesheets,
+    leaveBalances,
+    paymentRecords,
+    flaggedPaymentIds,
     viewerIsNanny,
   } = input
   return caregivers.map((cg) => {
@@ -144,23 +152,32 @@ function buildWeekSummaries(input: {
     const currentTimesheet = timesheets.find(
       (t) => t.caregiver_id === cg.id && !t.deleted_at && t.period_start <= todayStr && t.period_end >= todayStr
     )
+    const extras: string[] = []
+    if (!viewerIsNanny || cg.nanny_can_view_pto_balance) {
+      for (const [type, label] of [['pto', 'PTO'], ['sick', 'sick']]) {
+        const left = leaveBalances.find((b) => b.caregiverId === cg.id && b.leaveType === type)?.remainingHours
+        if (left != null) extras.push(`${formatHours(left)} ${label} left`)
+      }
+    }
+    const nextPayment = paymentRecords
+      .filter((p) => p.caregiver_id === cg.id && ['due', 'partially_paid'].includes(p.status) && !flaggedPaymentIds.has(p.id))
+      .sort((a, b) => a.due_date.localeCompare(b.due_date))[0]
+    if (nextPayment) {
+      const amount = !viewerIsNanny || cg.nanny_can_view_gross_pay
+        ? formatMoney(nextPayment.gross_pay_due - (nextPayment.amount_paid ?? 0))
+        : 'Payment'
+      extras.push(`${amount} due ${formatDay(nextPayment.due_date, { weekday: false })}`)
+    }
     return {
       caregiverId: cg.id,
       caregiverName: cg.name,
+      extras,
       scheduledHours,
       actualHours,
       guaranteedHours,
       timesheetStatus: currentTimesheet?.status ?? null,
     }
   })
-}
-
-interface DashboardCard {
-  id: string
-  title: string
-  stat: string
-  detail: string
-  route: string
 }
 
 // Spec 13.1's 11-step guided parent setup (Q&A item 28, option B) --
@@ -203,18 +220,17 @@ function buildSetupChecklist(input: {
   caregivers: CaregiverProfile[]
   templates: ScheduleTemplate[]
   leavePolicies: LeavePolicy[]
-  reminderSettings: ReminderSetting[]
   household: { timezone: string } | null
 }): SetupChecklistItem[] {
-  const { caregivers, templates, leavePolicies, reminderSettings, household } = input
+  const { caregivers, templates, leavePolicies, household } = input
   const hasCaregiver = caregivers.length > 0
-  const soleCaregiverRoute = caregivers.length === 1 ? `/caregiver/${caregivers[0].id}` : '/more'
+  const soleCaregiverRoute = caregivers.length === 1 ? `/caregiver/${caregivers[0].id}/leave` : '/more/caregivers'
   return [
     {
       id: 'caregiver',
       label: 'Add a caregiver profile',
       done: hasCaregiver,
-      route: '/more',
+      route: '/more/caregivers',
     },
     {
       id: 'schedule',
@@ -232,13 +248,7 @@ function buildSetupChecklist(input: {
       id: 'timezone',
       label: `Check your timezone (set to ${household?.timezone.replace(/_/g, ' ')})`,
       done: household == null || sameClock(household.timezone, deviceTimezone()),
-      route: '/more',
-    },
-    {
-      id: 'reminders',
-      label: 'Customize reminder settings',
-      done: reminderSettings.length > 0,
-      route: '/more',
+      route: '/more/household',
     },
   ]
 }
@@ -246,7 +256,7 @@ function buildSetupChecklist(input: {
 const SEVERITY_ORDER: Record<ReminderCard['severity'], number> = { urgent: 0, warning: 1, info: 2 }
 
 // Summaries and heads-ups: worth knowing, nothing to do.
-const FYI_REMINDER_TYPES = new Set(['weekly_summary', 'upcoming_pto', 'schedule_change', 'pto_balance_low'])
+const FYI_REMINDER_TYPES = new Set(['upcoming_pto', 'schedule_change', 'pto_balance_low'])
 
 const REMINDER_ROUTES: Record<string, string> = {
   missing_clock_out: '/time',
@@ -258,42 +268,6 @@ const REMINDER_ROUTES: Record<string, string> = {
   payment_due: '/pay',
   pto_balance_low: '/pto',
   schedule_change: '/calendar',
-  weekly_summary: '/pay',
-}
-
-function buildDashboardCards(input: {
-  timeEntries: TimeEntry[]
-  timesheets: Timesheet[]
-  leaveRequests: LeaveRequest[]
-  paymentRecords: PaymentRecord[]
-  showGrossPay: boolean
-}): DashboardCard[] {
-  const { timesheets, leaveRequests, paymentRecords, showGrossPay } = input
-
-  const pendingLeaveCount = leaveRequests.filter((l) => l.status === 'requested' && !l.archived_at).length
-
-  const upcomingPayment = paymentRecords
-    .filter((p) => p.status !== 'paid' && p.status !== 'voided' && p.status !== 'corrected')
-    .sort((a, b) => a.due_date.localeCompare(b.due_date))[0]
-
-  const pendingTimesheetCount = timesheets.filter((t) => t.status === 'draft' || t.status === 'submitted').length
-
-  return [
-    {
-      id: 'pto',
-      title: 'PTO & Leave',
-      stat: pendingLeaveCount > 0 ? `${pendingLeaveCount}` : '—',
-      detail: pendingLeaveCount > 0 ? 'requests pending' : 'no pending requests',
-      route: '/pto',
-    },
-    {
-      id: 'pay',
-      title: 'Pay',
-      stat: upcomingPayment ? (showGrossPay ? formatMoney(upcomingPayment.gross_pay_due) : 'Payment') : pendingTimesheetCount > 0 ? `${pendingTimesheetCount}` : '—',
-      detail: upcomingPayment ? `due ${formatDay(upcomingPayment.due_date, { weekday: false })}` : pendingTimesheetCount > 0 ? 'timesheets to review' : 'all caught up',
-      route: '/pay',
-    },
-  ]
 }
 
 export function Home() {
@@ -303,7 +277,6 @@ export function Home() {
   const { caregivers, setSelectedCaregiverId, colorFor } = useSelectedCaregiver()
   const { timeFormat } = usePreferences()
   const [reminders, setReminders] = useState<ReminderCard[]>([])
-  const [dashboardCards, setDashboardCards] = useState<DashboardCard[]>([])
   const [todayStatuses, setTodayStatuses] = useState<TodayStatus[]>([])
   const [weekSummaries, setWeekSummaries] = useState<WeekSummary[]>([])
   const [entriesToApprove, setEntriesToApprove] = useState<{ caregiverId: string; name: string; entries: TimeEntry[] }[]>([])
@@ -334,13 +307,12 @@ export function Home() {
 
     if (caregiverIds.length === 0) {
       setReminders([])
-      setDashboardCards([])
       setTodayStatuses([])
       setWeekSummaries([])
       setEntriesToApprove([])
       setSetupChecklist(
         isParentOrCoAdmin
-          ? buildSetupChecklist({ caregivers: [], templates: [], leavePolicies: [], reminderSettings: [], household: household ?? null })
+          ? buildSetupChecklist({ caregivers: [], templates: [], leavePolicies: [], household: household ?? null })
           : []
       )
       setLoading(false)
@@ -470,20 +442,6 @@ export function Home() {
         disabledTypes,
         viewerIsNanny: isNanny,
       })
-      if (!disabledTypes.has('weekly_summary')) {
-        cards.push(
-          ...buildWeeklySummaryCards({
-            today,
-            weekStartsOn: household?.week_start_day === 'monday' ? 1 : 0,
-            caregivers: scopedCaregivers,
-            timeEntries: allTimeEntries,
-            timesheets: activeTimesheets,
-            paymentRecords: activePayments,
-            leaveBalances,
-            viewerIsNanny: isNanny,
-          })
-        )
-      }
       cards.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
       setReminders(cards)
       // Submitted time waiting on a parent -- the most common thing a parent
@@ -501,7 +459,6 @@ export function Home() {
               .filter((c) => c.entries.length > 0)
           : []
       )
-      setDashboardCards(buildDashboardCards({ timeEntries: allTimeEntries, timesheets: activeTimesheets, leaveRequests: allLeaveRequests, paymentRecords: activePayments, showGrossPay: !isNanny || caregiverProfile?.nanny_can_view_gross_pay !== false }))
       const missingClockOutEntryIds = new Set(
         cards.filter((c) => c.type === 'missing_clock_out').map((c) => c.id.replace('missing-clock-out-', ''))
       )
@@ -537,12 +494,15 @@ export function Home() {
           shiftsById,
           timeEntries: allTimeEntries,
           timesheets: activeTimesheets,
+          leaveBalances,
+          paymentRecords: activePayments,
+          flaggedPaymentIds: new Set(cards.filter((c) => c.type.startsWith('payment_')).map((c) => c.recordId ?? '')),
           viewerIsNanny: isNanny,
         })
       )
       setSetupChecklist(
         isParentOrCoAdmin
-          ? buildSetupChecklist({ caregivers: scopedCaregivers, templates, leavePolicies, reminderSettings, household: household ?? null })
+          ? buildSetupChecklist({ caregivers: scopedCaregivers, templates, leavePolicies, household: household ?? null })
           : []
       )
       loadedOnce.current = true
@@ -680,6 +640,10 @@ export function Home() {
         </section>
       )}
 
+      {!loading && caughtUp && caregivers.length > 0 && (
+        <p className="px-1 text-sm text-gray-500 dark:text-gray-400">✓ You're all caught up.</p>
+      )}
+
       {!loading && !setupDismissed && setupChecklist.some((i) => !i.done) && (
         <Card
           title="Finish setup"
@@ -715,7 +679,7 @@ export function Home() {
 
       {/* One row per caregiver: today's status + this week's hours. */}
       {!loading && todayStatuses.length > 0 && (
-        <Card title={isNanny ? 'Today' : 'Today & this week'}>
+        <Card title="This week">
           <div className="-mx-4 -mb-2 divide-y divide-gray-100 dark:divide-gray-700">
             {todayStatuses.map((t) => {
               const w = weekByCaregiver.get(t.caregiverId)
@@ -733,11 +697,11 @@ export function Home() {
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <p className="truncate text-sm font-semibold text-gray-900 dark:text-gray-100">
-                        {todayStatuses.length > 1 ? t.caregiverName : t.detail}
+                        {isNanny ? (t.chip === 'scheduled' || t.chip === 'none' ? t.detail : 'Working now') : t.caregiverName}
                       </p>
                       {t.chip !== 'none' && <StatusChip status={t.chip} />}
                     </div>
-                    {todayStatuses.length > 1 && (
+                    {!isNanny && (
                       <p className="truncate text-xs text-gray-500 dark:text-gray-400">{t.detail}</p>
                     )}
                     {w && (w.scheduledHours > 0 || w.actualHours > 0) && (
@@ -761,6 +725,9 @@ export function Home() {
                         )}
                       </div>
                     )}
+                    {w && w.extras.length > 0 && (
+                      <p className="text-xs text-gray-500 dark:text-gray-400">{w.extras.join(' · ')}</p>
+                    )}
                   </div>
                 </button>
               )
@@ -769,32 +736,22 @@ export function Home() {
         </Card>
       )}
 
-      {!loading && dashboardCards.length > 0 && (
-        <div className="grid grid-cols-2 gap-3">
-          {dashboardCards.map((c) => (
-            <button
-              key={c.id}
-              onClick={() => navigate(c.route)}
-              className="rounded-2xl border border-gray-100 bg-white p-4 text-left shadow-sm shadow-gray-900/5 transition active:scale-[0.98] active:bg-gray-50 dark:border-gray-800 dark:bg-gray-800 dark:shadow-none dark:active:bg-gray-700"
-            >
-              <p className="text-xs font-medium text-gray-500 dark:text-gray-400">{c.title}</p>
-              <p className="mt-1 text-lg font-bold text-gray-900 dark:text-gray-50">{c.stat}</p>
-              <p className="text-xs text-gray-400 dark:text-gray-500">{c.detail}</p>
-            </button>
-          ))}
-        </div>
-      )}
-
       {!loading && fyiReminders.length > 0 && (
-        <section className="space-y-2" aria-label="Good to know">
-          {fyiReminders.map((r) => (
-            <ActionCard key={r.id} tone={r.severity} title={r.message} onOpen={() => openReminder(r)} />
-          ))}
-        </section>
-      )}
-
-      {!loading && caughtUp && caregivers.length > 0 && (
-        <p className="px-1 text-center text-sm text-gray-400 dark:text-gray-500">✓ You're all caught up.</p>
+        <Card title="Good to know">
+          <div className="-mx-4 -mb-2 divide-y divide-gray-100 dark:divide-gray-700">
+            {fyiReminders.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => openReminder(r)}
+                className="flex min-h-11 w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-sm text-gray-700 active:bg-gray-50 dark:text-gray-300 dark:active:bg-gray-900"
+              >
+                {r.message}
+                <span className="shrink-0 text-gray-400 dark:text-gray-500" aria-hidden>›</span>
+              </button>
+            ))}
+          </div>
+        </Card>
       )}
 
       {payingPayment && (

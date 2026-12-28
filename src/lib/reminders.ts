@@ -1,7 +1,6 @@
-import { addDays, differenceInCalendarDays, format, parseISO, startOfWeek } from 'date-fns'
+import { differenceInCalendarDays, format, parseISO } from 'date-fns'
 import type { CaregiverProfile, LeaveRequest, PaymentRecord, ReminderType, ScheduleException, TimeEntry, Timesheet } from './types'
 import type { GeneratedShiftOccurrence } from './schedule'
-import { toIsoDate } from './dates'
 
 // Spec 15.14's ten reminder types, in schema/check-constraint order. Used to
 // drive the per-type enable/disable settings UI (spec 13.9's "Reminder
@@ -16,7 +15,6 @@ export const REMINDER_TYPE_INFO: { type: ReminderType; label: string }[] = [
   { type: 'upcoming_pto', label: 'Upcoming PTO' },
   { type: 'schedule_change', label: 'Schedule changed' },
   { type: 'pto_balance_low', label: 'PTO balance low' },
-  { type: 'weekly_summary', label: 'Weekly summary' },
 ]
 
 const DEFAULT_PAYMENT_REMINDER_DAYS_BEFORE = [0, 1]
@@ -303,77 +301,4 @@ export function computeReminders(input: {
 
   const visibleCards = viewerIsNanny ? cards.filter((c) => !PARENT_ONLY_REMINDER_TYPES.has(c.type)) : cards
   return disabledTypes && disabledTypes.size > 0 ? visibleCards.filter((c) => !disabledTypes.has(c.type)) : visibleCards
-}
-
-/**
- * Weekly summary digest (spec 13.9/15.14 `weekly_summary`; content/cadence
- * resolved as QUESTIONS_AND_CLARIFICATIONS.md item 19, option B). One card
- * per caregiver, recomputed live on every Home.tsx load -- there's no
- * separate "first open this week" cache, since the card's numbers are
- * naturally scoped to the calendar week containing `today` and so already
- * change automatically as the week rolls over. Deliberately does NOT split
- * hours into regular/overtime: that split is only authoritative once
- * computed by the real payroll engine (`calc.ts`) over a caregiver's actual
- * pay period, which may be biweekly and rarely lines up with a calendar
- * week -- approximating it here risked showing a number that quietly
- * disagreed with Pay.tsx. See SPEC_CHANGE_LOG.md for the full writeup.
- */
-export function buildWeeklySummaryCards(input: {
-  today: Date
-  weekStartsOn: 0 | 1
-  caregivers: CaregiverProfile[]
-  timeEntries: TimeEntry[]
-  timesheets: Timesheet[]
-  paymentRecords: PaymentRecord[]
-  leaveBalances: LeaveBalanceSummary[]
-  // True when the signed-in viewer is the nanny looking at their own summary
-  // card -- gates the gross-pay/PTO lines on the caregiver's own
-  // nanny_can_view_* flags (spec 11/15.4). A parent/co-admin viewing the
-  // same caregiver's card always sees everything; the flags only restrict
-  // what the caregiver themselves sees.
-  viewerIsNanny?: boolean
-}): ReminderCard[] {
-  const { today, weekStartsOn, caregivers, timeEntries, timesheets, paymentRecords, leaveBalances, viewerIsNanny } =
-    input
-  const weekStart = startOfWeek(today, { weekStartsOn })
-  const weekEnd = addDays(weekStart, 6)
-  const weekStartStr = toIsoDate(weekStart)
-  const weekEndStr = toIsoDate(weekEnd)
-  const todayStr = toIsoDate(today)
-
-  return caregivers.map((cg) => {
-    const hoursThisWeek = timeEntries
-      .filter((e) => e.caregiver_id === cg.id && !e.deleted_at && e.date >= weekStartStr && e.date <= weekEndStr)
-      .reduce((sum, e) => sum + (e.paid_hours ?? 0), 0)
-
-    const currentTimesheet = timesheets.find(
-      (t) => t.caregiver_id === cg.id && !t.deleted_at && t.period_start <= todayStr && t.period_end >= todayStr
-    )
-
-    const upcomingPayment = paymentRecords
-      .filter((p) => p.caregiver_id === cg.id && !p.deleted_at && p.status !== 'paid' && p.status !== 'voided' && p.status !== 'corrected')
-      .sort((a, b) => a.due_date.localeCompare(b.due_date))[0]
-
-    const ptoBalance = leaveBalances.find((b) => b.caregiverId === cg.id && b.leaveType === 'pto')
-    const sickBalance = leaveBalances.find((b) => b.caregiverId === cg.id && b.leaveType === 'sick')
-
-    const showGrossPay = !viewerIsNanny || cg.nanny_can_view_gross_pay
-    const showPtoBalance = !viewerIsNanny || cg.nanny_can_view_pto_balance
-
-    const parts = [
-      `${hoursThisWeek.toFixed(1)} hrs logged this week`,
-      `timesheet ${currentTimesheet ? currentTimesheet.status.replace(/_/g, ' ') : 'not yet generated'}`,
-    ]
-    if (upcomingPayment && showGrossPay) parts.push(`$${upcomingPayment.gross_pay_due.toFixed(2)} due ${formatDate(upcomingPayment.due_date)}`)
-    if (ptoBalance?.remainingHours != null && showPtoBalance) parts.push(`${ptoBalance.remainingHours.toFixed(1)} PTO hrs left`)
-    if (sickBalance?.remainingHours != null && showPtoBalance) parts.push(`${sickBalance.remainingHours.toFixed(1)} sick hrs left`)
-
-    return {
-      caregiverId: cg.id,
-      id: `weekly-summary-${cg.id}-${weekStartStr}`,
-      type: 'weekly_summary',
-      severity: 'info',
-      message: `${cg.name}: ${parts.join(' · ')}.`,
-    }
-  })
 }

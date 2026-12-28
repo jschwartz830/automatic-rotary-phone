@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Navigate } from 'react-router-dom'
 import { useHousehold } from '../context/HouseholdContext'
 import { supabase } from '../lib/supabase'
+import { SubPageHeader } from '../components/MenuList'
 import { Card } from '../components/Card'
 import type { AuditEvent } from '../lib/types'
 
@@ -66,7 +67,7 @@ export function AuditLog() {
 
   return (
     <div className="space-y-4 p-4">
-      <h1 className="text-xl font-bold text-gray-900 dark:text-gray-50">Audit Log</h1>
+      <SubPageHeader backTo="/more" backLabel="More" title="Change history" />
       <p className="text-sm text-gray-500 dark:text-gray-400">
         A record of sensitive changes made in this household: who, what, and when. Approved or paid
         records are never edited silently -- this is the trail of every correction.

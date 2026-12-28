@@ -167,9 +167,9 @@ export function GenerateTimesheet({
           <button
             type="button"
             className="underline"
-            onClick={() => navigate(`/caregiver/${caregiver.id}`)}
+            onClick={() => navigate(`/caregiver/${caregiver.id}/pay`)}
           >
-            Set a rate on their profile
+            Set a rate in their pay settings
           </button>{' '}
           before generating.
         </p>

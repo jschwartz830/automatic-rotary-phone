@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useHousehold } from '../context/HouseholdContext'
 import { usePreferences } from '../context/PreferencesContext'
@@ -9,6 +9,7 @@ import { logAuditEvent } from '../lib/audit'
 import { errorMessage } from '../lib/errors'
 import { deviceTimezone } from '../lib/dates'
 import { Card, Button, Field, inputClass } from '../components/Card'
+import { MenuLink, MenuList, SubPageHeader } from '../components/MenuList'
 import { JoinCode } from '../components/JoinCode'
 import { CaregiverOrderList } from '../components/CaregiverOrderList'
 import { APP_VERSION, APP_VERSION_TITLE, forceRefreshApp } from '../lib/version'
@@ -61,7 +62,29 @@ const COMMON_TIMEZONES = [
   'Pacific/Honolulu',
 ]
 
+const SECTION_TITLES: Record<string, string> = {
+  caregivers: 'Caregivers',
+  household: 'Household',
+  people: 'People & invites',
+  reminders: 'Reminders',
+  appearance: 'Appearance',
+  account: 'Your account',
+  about: 'About & updates',
+}
+const PARENT_SECTIONS = new Set(['caregivers', 'household', 'people', 'reminders'])
+
+// /more is a short menu; each row opens /more/<section>. The key gives every
+// page fresh form state, so an edit abandoned on one never lingers.
 export function More() {
+  const { section } = useParams<{ section: string }>()
+  const { isParentOrCoAdmin } = useHousehold()
+  if (section && (!SECTION_TITLES[section] || (PARENT_SECTIONS.has(section) && !isParentOrCoAdmin))) {
+    return <Navigate to="/more" replace />
+  }
+  return <MorePage key={section ?? 'menu'} section={section ?? null} />
+}
+
+function MorePage({ section }: { section: string | null }) {
   const navigate = useNavigate()
   const { user, signOut } = useAuth()
   const {
@@ -73,7 +96,7 @@ export function More() {
     setActiveHouseholdId,
   } = useHousehold()
   const { theme, setTheme, timeFormat, setTimeFormat } = usePreferences()
-  const { refreshCaregivers: refresh } = useSelectedCaregiver()
+  const { caregivers, refreshCaregivers: refresh } = useSelectedCaregiver()
   const [showVersionDetail, setShowVersionDetail] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [joinCode, setJoinCode] = useState<string | null>(null)
@@ -444,9 +467,42 @@ export function More() {
 
   return (
     <div className="space-y-4 p-4">
-      <h1 className="text-xl font-bold text-gray-900 dark:text-gray-50">More</h1>
+      {section ? (
+        <SubPageHeader backTo="/more" backLabel="More" title={SECTION_TITLES[section]} />
+      ) : (
+        <h1 className="text-xl font-bold text-gray-900 dark:text-gray-50">More</h1>
+      )}
 
-      {households.length > 1 && (
+      {!section && (
+        <>
+          {isParentOrCoAdmin && (
+            <MenuList>
+              <MenuLink
+                to="/more/caregivers"
+                label="Caregivers"
+                detail={caregivers.map((c) => c.name).join(', ') || 'Pay, leave and privacy settings'}
+              />
+              <MenuLink to="/more/household" label="Household" detail={household?.name} />
+              <MenuLink
+                to="/more/people"
+                label="People & invites"
+                detail={isParentAdmin ? 'Join codes and permissions' : 'Join code for your nanny'}
+              />
+            </MenuList>
+          )}
+          <MenuList>
+            {isParentOrCoAdmin && <MenuLink to="/more/reminders" label="Reminders" detail="What shows up on Home" />}
+            <MenuLink to="/more/appearance" label="Appearance" detail="Theme and clock format" />
+            <MenuLink to="/more/account" label="Your account" detail={user?.email} />
+          </MenuList>
+          <MenuList>
+            {isParentOrCoAdmin && <MenuLink to="/audit-log" label="Change history" detail="Who changed what, and when" />}
+            <MenuLink to="/more/about" label="About & updates" detail={`Version ${APP_VERSION}`} />
+          </MenuList>
+        </>
+      )}
+
+      {!section && households.length > 1 && (
         <Card title="Active household">
           <Field label="Show records for">
             <select
@@ -468,8 +524,8 @@ export function More() {
         </Card>
       )}
 
-      {isParentOrCoAdmin && (
-        <Card title="Household settings">
+      {section === 'household' && (
+        <Card>
           <form onSubmit={handleSaveHousehold} className="space-y-3">
             <Field label="Household name">
               <input
@@ -507,8 +563,8 @@ export function More() {
         </Card>
       )}
 
-      {isParentOrCoAdmin && (
-        <Card title="Reminder settings">
+      {section === 'reminders' && (
+        <Card>
           <p className="mb-3 text-sm text-gray-500 dark:text-gray-400">
             Choose which reminder cards show up on your Home screen. Applies to your own account only.
           </p>
@@ -533,8 +589,8 @@ export function More() {
         </Card>
       )}
 
-      {isParentOrCoAdmin && (
-        <Card title="Nanny access">
+      {section === 'people' && (
+        <Card title="Invite your nanny">
           <p className="mb-3 text-sm text-gray-500 dark:text-gray-400">
             Share this code with your nanny so they can sign up and join your household.
           </p>
@@ -555,8 +611,8 @@ export function More() {
         </Card>
       )}
 
-      {isParentAdmin && (
-        <Card title="Co-parent access">
+      {section === 'people' && isParentAdmin && (
+        <Card title="Invite a co-parent">
           <p className="mb-3 text-sm text-gray-500 dark:text-gray-400">
             Share this separate code with a second parent so they can sign up and join as a co-admin. Keep it
             distinct from the nanny code — it grants management access.
@@ -580,7 +636,7 @@ export function More() {
         </Card>
       )}
 
-      {isParentAdmin && (
+      {section === 'people' && isParentAdmin && (
         <Card title="Household members">
           <p className="mb-3 text-sm text-gray-500 dark:text-gray-400">
             Everyone with access to this household. Co-admins have full access by default; uncheck a permission
@@ -673,8 +729,8 @@ export function More() {
         </Card>
       )}
 
-      {isParentOrCoAdmin && (
-        <Card title="Caregivers">
+      {section === 'caregivers' && (
+        <Card>
           <CaregiverOrderList />
 
           {showAddCaregiver ? (
@@ -718,132 +774,132 @@ export function More() {
         </Card>
       )}
 
-      <Card title="Appearance">
-        <div className="space-y-4">
-          <div>
-            <p className="mb-2 text-xs font-medium text-gray-500 dark:text-gray-400">Theme</p>
-            <div className="flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-900">
-              {(
-                [
-                  ['light', 'Light'],
-                  ['dark', 'Dark'],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setTheme(value)}
-                  className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
-                    theme === value
-                      ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100'
-                      : 'text-gray-500 dark:text-gray-400'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+      {section === 'appearance' && (
+        <Card>
+          <div className="space-y-4">
+            <div>
+              <p className="mb-2 text-xs font-medium text-gray-500 dark:text-gray-400">Theme</p>
+              <div className="flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-900">
+                {(
+                  [
+                    ['light', 'Light'],
+                    ['dark', 'Dark'],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setTheme(value)}
+                    className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                      theme === value
+                        ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100'
+                        : 'text-gray-500 dark:text-gray-400'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <p className="mb-2 text-xs font-medium text-gray-500 dark:text-gray-400">Clock format</p>
+              <div className="flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-900">
+                {(
+                  [
+                    ['12h', '12-hour'],
+                    ['24h', '24-hour'],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setTimeFormat(value)}
+                    className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                      timeFormat === value
+                        ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100'
+                        : 'text-gray-500 dark:text-gray-400'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-          <div>
-            <p className="mb-2 text-xs font-medium text-gray-500 dark:text-gray-400">Clock format</p>
-            <div className="flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-900">
-              {(
-                [
-                  ['12h', '12-hour'],
-                  ['24h', '24-hour'],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setTimeFormat(value)}
-                  className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
-                    timeFormat === value
-                      ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100'
-                      : 'text-gray-500 dark:text-gray-400'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </Card>
+        </Card>
+      )}
 
-      <Card title="Account">
-        <p className="mb-3 text-sm text-gray-600 dark:text-gray-400">{user?.email}</p>
-        <p className="mb-3 text-xs text-gray-400 dark:text-gray-500">
-          {isParentAdmin ? 'Parent admin' : isParentOrCoAdmin ? 'Parent co-admin' : 'Nanny'}
-        </p>
-        <form onSubmit={saveMyProfile} className="mb-4 space-y-3">
-          <Field label="Your name">
-            <input
-              className={inputClass}
-              value={myFullName}
-              onChange={(e) => setMyFullName(e.target.value)}
-              placeholder="Full name"
-            />
-          </Field>
-          <Field label="Your phone (optional)">
-            <input
-              type="tel"
-              className={inputClass}
-              value={myPhone}
-              onChange={(e) => setMyPhone(e.target.value)}
-            />
-          </Field>
-          {profileError && <p className="text-sm text-red-600 dark:text-red-400">{profileError}</p>}
-          <div className="flex items-center gap-3">
-            <Button type="submit" variant="secondary" disabled={profileSaving}>
-              {profileSaving ? 'Saving…' : 'Save profile'}
-            </Button>
-            {profileSavedAt && !profileError && (
-              <span className="text-xs text-green-600 dark:text-green-400">Saved.</span>
-            )}
-          </div>
-        </form>
-        <Button variant="secondary" onClick={() => signOut()}>
+      {section === 'account' && (
+        <Card>
+          <p className="mb-3 text-sm text-gray-600 dark:text-gray-400">{user?.email}</p>
+          <p className="mb-3 text-xs text-gray-400 dark:text-gray-500">
+            {isParentAdmin ? 'Parent admin' : isParentOrCoAdmin ? 'Parent co-admin' : 'Nanny'}
+          </p>
+          <form onSubmit={saveMyProfile} className="space-y-3">
+            <Field label="Your name">
+              <input
+                className={inputClass}
+                value={myFullName}
+                onChange={(e) => setMyFullName(e.target.value)}
+                placeholder="Full name"
+              />
+            </Field>
+            <Field label="Your phone (optional)">
+              <input
+                type="tel"
+                className={inputClass}
+                value={myPhone}
+                onChange={(e) => setMyPhone(e.target.value)}
+              />
+            </Field>
+            {profileError && <p className="text-sm text-red-600 dark:text-red-400">{profileError}</p>}
+            <div className="flex items-center gap-3">
+              <Button type="submit" variant="secondary" disabled={profileSaving}>
+                {profileSaving ? 'Saving…' : 'Save profile'}
+              </Button>
+              {profileSavedAt && !profileError && (
+                <span className="text-xs text-green-600 dark:text-green-400">Saved.</span>
+              )}
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {section === 'about' && (
+        <Card>
+          <button
+            type="button"
+            className="w-full text-left"
+            onClick={() => setShowVersionDetail((s) => !s)}
+          >
+            <p className="text-sm text-gray-600 dark:text-gray-400">
+              Version <span className="font-mono">{APP_VERSION}</span>
+            </p>
+          </button>
+          {showVersionDetail && (
+            <div className="mt-2 space-y-1 rounded-lg bg-gray-50 p-3 text-xs text-gray-600 dark:bg-gray-900 dark:text-gray-400">
+              <p className="font-semibold text-gray-700 dark:text-gray-300">Latest merged version</p>
+              <p>
+                Version stamp: Version <span className="font-mono">{APP_VERSION}</span>
+              </p>
+              <p>Latest merge/change title: {APP_VERSION_TITLE}</p>
+            </div>
+          )}
+          <Button
+            variant="secondary"
+            className="mt-3 w-full"
+            onClick={handleForceRefresh}
+            disabled={refreshing}
+          >
+            {refreshing ? 'Refreshing…' : 'Force refresh (clear cache & update)'}
+          </Button>
+        </Card>
+      )}
+
+      {!section && (
+        <Button variant="secondary" className="w-full" onClick={() => signOut()}>
           Sign out
         </Button>
-      </Card>
-
-      <Card title="About">
-        <button
-          type="button"
-          className="w-full text-left"
-          onClick={() => setShowVersionDetail((s) => !s)}
-        >
-          <p className="text-sm text-gray-600 dark:text-gray-400">
-            Version <span className="font-mono">{APP_VERSION}</span>
-          </p>
-        </button>
-        {showVersionDetail && (
-          <div className="mt-2 space-y-1 rounded-lg bg-gray-50 p-3 text-xs text-gray-600 dark:bg-gray-900 dark:text-gray-400">
-            <p className="font-semibold text-gray-700 dark:text-gray-300">Latest merged version</p>
-            <p>
-              Version stamp: Version <span className="font-mono">{APP_VERSION}</span>
-            </p>
-            <p>Latest merge/change title: {APP_VERSION_TITLE}</p>
-          </div>
-        )}
-        <Button
-          variant="secondary"
-          className="mt-3 w-full"
-          onClick={handleForceRefresh}
-          disabled={refreshing}
-        >
-          {refreshing ? 'Refreshing…' : 'Force refresh (clear cache & update)'}
-        </Button>
-      </Card>
-
-      {isParentOrCoAdmin && (
-        <Link
-          to="/audit-log"
-          className="block rounded-xl bg-gray-100 px-3 py-2 text-center text-sm font-medium text-gray-900 dark:bg-gray-700 dark:text-gray-100"
-        >
-          Audit Log
-        </Link>
       )}
     </div>
   )

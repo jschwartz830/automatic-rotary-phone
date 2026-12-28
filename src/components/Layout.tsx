@@ -1,4 +1,5 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { useEffect, useRef } from 'react'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useHousehold } from '../context/HouseholdContext'
 
 const PARENT_TABS = [
@@ -20,10 +21,18 @@ const NANNY_TABS = [
 export function Layout() {
   const { isNanny } = useHousehold()
   const tabs = isNanny ? NANNY_TABS : PARENT_TABS
+  const { pathname } = useLocation()
+  const mainRef = useRef<HTMLElement>(null)
+
+  // Every page shares this scroll area, so a new page would otherwise open
+  // partway down.
+  useEffect(() => {
+    mainRef.current?.scrollTo(0, 0)
+  }, [pathname])
 
   return (
     <div className="mx-auto flex h-full w-full max-w-md flex-col overflow-hidden bg-gray-50 pt-[env(safe-area-inset-top)] dark:bg-gray-900">
-      <main className="min-h-0 flex-1 overflow-y-auto pb-12">
+      <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto pb-12">
         <Outlet />
       </main>
       {/* The dock is pinned to the TRUE bottom of the screen with
