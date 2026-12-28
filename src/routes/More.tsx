@@ -9,6 +9,7 @@ import { logAuditEvent } from '../lib/audit'
 import { errorMessage } from '../lib/errors'
 import { deviceTimezone } from '../lib/dates'
 import { Card, Button, Field, inputClass } from '../components/Card'
+import { JoinCode } from '../components/JoinCode'
 import { CaregiverOrderList } from '../components/CaregiverOrderList'
 import { APP_VERSION, APP_VERSION_TITLE, forceRefreshApp } from '../lib/version'
 import { REMINDER_TYPE_INFO } from '../lib/reminders'
@@ -538,27 +539,13 @@ export function More() {
             Share this code with your nanny so they can sign up and join your household.
           </p>
           {joinCode ? (
-            <div className="space-y-3">
-              <div className="flex items-center gap-3 rounded-xl bg-gray-50 px-4 py-3 dark:bg-gray-900">
-                <span className="flex-1 font-mono text-2xl font-bold tracking-widest text-gray-900 dark:text-gray-50">
-                  {joinCode}
-                </span>
-                <button
-                  className="text-xs text-blue-600 underline disabled:opacity-50 dark:text-blue-400"
-                  disabled={joinCodeLoading}
-                  onClick={generateJoinCode}
-                >
-                  Regenerate
-                </button>
-              </div>
-              <button
-                className="text-xs text-red-500 underline disabled:opacity-50 dark:text-red-400"
-                disabled={joinCodeLoading}
-                onClick={revokeJoinCode}
-              >
-                Revoke code
-              </button>
-            </div>
+            <JoinCode
+              code={joinCode}
+              invitee="nanny"
+              busy={joinCodeLoading}
+              onRegenerate={generateJoinCode}
+              onRevoke={revokeJoinCode}
+            />
           ) : (
             <Button variant="secondary" onClick={generateJoinCode} disabled={joinCodeLoading}>
               {joinCodeLoading ? 'Generating…' : 'Generate join code'}
@@ -575,27 +562,13 @@ export function More() {
             distinct from the nanny code — it grants management access.
           </p>
           {parentJoinCode ? (
-            <div className="space-y-3">
-              <div className="flex items-center gap-3 rounded-xl bg-gray-50 px-4 py-3 dark:bg-gray-900">
-                <span className="flex-1 font-mono text-2xl font-bold tracking-widest text-gray-900 dark:text-gray-50">
-                  {parentJoinCode}
-                </span>
-                <button
-                  className="text-xs text-blue-600 underline disabled:opacity-50 dark:text-blue-400"
-                  disabled={parentJoinCodeLoading}
-                  onClick={generateParentJoinCode}
-                >
-                  Regenerate
-                </button>
-              </div>
-              <button
-                className="text-xs text-red-500 underline disabled:opacity-50 dark:text-red-400"
-                disabled={parentJoinCodeLoading}
-                onClick={revokeParentJoinCode}
-              >
-                Revoke code
-              </button>
-            </div>
+            <JoinCode
+              code={parentJoinCode}
+              invitee="co-parent"
+              busy={parentJoinCodeLoading}
+              onRegenerate={generateParentJoinCode}
+              onRevoke={revokeParentJoinCode}
+            />
           ) : (
             <Button variant="secondary" onClick={generateParentJoinCode} disabled={parentJoinCodeLoading}>
               {parentJoinCodeLoading ? 'Generating…' : 'Generate co-parent code'}

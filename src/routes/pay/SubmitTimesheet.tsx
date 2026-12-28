@@ -4,10 +4,10 @@ import { useHousehold } from '../../context/HouseholdContext'
 import { Button, Field, dateInputClass } from '../../components/Card'
 import { Modal } from '../../components/Modal'
 import { logAuditEvent } from '../../lib/audit'
-import { isValidCalendarDate } from '../../lib/dates'
-import { catchUpPayPeriod, computeCurrentPayPeriod } from '../../lib/payPeriod'
+import { formatDay, isValidCalendarDate } from '../../lib/dates'
 import { timesheetErrorMessage } from '../../lib/payTotals'
 import { supabase } from '../../lib/supabase'
+import { usePayPeriodFields } from './usePayPeriodFields'
 import type { CaregiverProfile, TimeEntry } from '../../lib/types'
 
 // The nanny's side: submit a period's approved hours for the parent to review.
@@ -24,17 +24,10 @@ export function SubmitTimesheet({
 }) {
   const { user } = useAuth()
   const { household } = useHousehold()
-  const [initialPeriod] = useState(() => computeCurrentPayPeriod(caregiver))
-  const [periodStart, setPeriodStart] = useState(initialPeriod.start)
-  const [periodEnd, setPeriodEnd] = useState(initialPeriod.end)
+  const { period, change: changePeriod, catchUp, endsLater } = usePayPeriodFields(caregiver, lastPeriodEnd)
+  const { start: periodStart, end: periodEnd } = period
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  function applyCatchUpPeriod() {
-    const { start, end } = catchUpPayPeriod(caregiver, lastPeriodEnd)
-    setPeriodStart(start)
-    setPeriodEnd(end)
-  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -108,33 +101,26 @@ export function SubmitTimesheet({
         <p className="text-xs text-gray-500 dark:text-gray-400">
           Submit your approved time entries for this period so your employer can review and calculate pay.
         </p>
-        <div className="space-y-3">
-          <Field label="Period start">
-            <input
-              type="date"
-              className={dateInputClass}
-              value={periodStart}
-              onChange={(e) => setPeriodStart(e.target.value)}
-              required
-            />
-          </Field>
-          <Field label="Period end">
-            <input
-              type="date"
-              className={dateInputClass}
-              value={periodEnd}
-              onChange={(e) => setPeriodEnd(e.target.value)}
-              required
-            />
-          </Field>
-        </div>
-        <button
-          type="button"
-          className="text-xs text-blue-600 underline dark:text-blue-400"
-          onClick={applyCatchUpPeriod}
-        >
-          Catch up since last period{lastPeriodEnd ? ` (${lastPeriodEnd})` : ''}
-        </button>
+        <Field label="Period start">
+          <input type="date" className={dateInputClass} value={periodStart} onChange={(e) => changePeriod({ start: e.target.value })} required />
+        </Field>
+        <Field label="Period end">
+          <input type="date" className={dateInputClass} value={periodEnd} onChange={(e) => changePeriod({ end: e.target.value })} required />
+        </Field>
+        {endsLater && (
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            This period isn't over yet. Hours logged after today won't be included.
+          </p>
+        )}
+        {catchUp && (
+          <button
+            type="button"
+            className="min-h-11 text-left text-sm text-blue-600 dark:text-blue-400"
+            onClick={() => changePeriod(catchUp)}
+          >
+            Cover everything through {formatDay(catchUp.end)} instead
+          </button>
+        )}
         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
         <Button type="submit" className="w-full" disabled={submitting}>
           {submitting ? 'Submitting…' : 'Submit for review'}

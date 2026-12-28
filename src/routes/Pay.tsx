@@ -38,6 +38,8 @@ export function Pay() {
   const canExport = isParentOrCoAdmin && coadminAllowed('export_records')
   const { caregivers, selectedCaregiverId: caregiverId } = useSelectedCaregiver()
   const [searchParams, setSearchParams] = useSearchParams()
+  // Whose records are on screen; the timesheet forms work out dates from them.
+  const [loadedFor, setLoadedFor] = useState<string | null>(null)
   const [timesheets, setTimesheets] = useState<Timesheet[]>([])
   const [payments, setPayments] = useState<PaymentRecord[]>([])
   const [showForm, setShowForm] = useState(false)
@@ -118,6 +120,7 @@ export function Pay() {
     ])
     setTimesheets((tsRes.data ?? []) as Timesheet[])
     setPayments((payRes.data ?? []) as PaymentRecord[])
+    setLoadedFor(forCaregiverId)
   }
 
   async function reload() {
@@ -465,7 +468,7 @@ export function Pay() {
 
       {error && !showForm && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
 
-      {showForm && activeCaregiver && (
+      {showForm && activeCaregiver && loadedFor === activeCaregiver.id && (
         <GenerateTimesheet
           key={`generate-${activeCaregiver.id}`}
           caregiver={activeCaregiver}
@@ -484,7 +487,7 @@ export function Pay() {
         />
       )}
 
-      {isNanny && showNannyForm && activeCaregiver && (
+      {isNanny && showNannyForm && activeCaregiver && loadedFor === activeCaregiver.id && (
         <SubmitTimesheet
           caregiver={activeCaregiver}
           lastPeriodEnd={lastPeriodEnd}

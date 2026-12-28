@@ -8,6 +8,25 @@ items that need your decision rather than ones already resolved.
 
 ---
 
+## 2026-12-28 — Usability pass 4/5: shorter forms
+
+- **Leave requests** start on a single day, with hours filled in from the
+  schedule (one-day changes included). "+ More than one day" adds a last day.
+  Hours someone types are kept.
+- **New timesheets** start on the oldest period without one, instead of the
+  week that is just starting. Before the first timesheet, that is the week of
+  the first logged day. "Cover everything through …" replaces "Catch up since
+  last period".
+- **Change day** opens with Cancel, Different hours, Holiday, or Something
+  else. Pay settings and notes moved under "More options", and the form says
+  what the change does to pay or hours.
+- New hours on a changed shift now keep that shift's unpaid break; before, the
+  break was counted as paid time.
+- A day the family cancels is now crossed out on the calendar.
+- **Join codes** have Copy and Share buttons.
+
+---
+
 ## 2026-12-28 — Usability pass 3/5: quick actions on Home, and Undo
 
 - **Home "Needs you".** Parents can approve time, approve or decline leave,
